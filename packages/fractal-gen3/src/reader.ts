@@ -63,9 +63,21 @@ import {
 } from 'fractal-midi/gen3/vp4';
 import type { Vp4StructureBlob } from 'fractal-midi/gen3/vp4';
 import { FM9_CAB_ROSTERS_BY_BANK } from 'fractal-midi/gen3/fm9';
+import { FM3_CAB_IRS } from 'fractal-midi/gen3/fm3';
 
 /** FM9 model byte: the only gen-3 device with mined, bank-keyed cab IR rosters. */
 const FM9_MODEL_BYTE = 0x12;
+const FM3_MODEL_BYTE = 0x11;
+
+/**
+ * FM3 cab IR names per bank NAME, from the FM3 editor's own data. Factory 1,
+ * Factory 2 and Legacy only: the User bank holds the owner's IRs (no names in
+ * the editor data), and the SCRATCHPAD list in the generated file is not
+ * confirmed to be the unit's scratchpad, so neither is labelled. Hardware
+ * anchor: Factory 2 #800 (ordinal 799) reads "4x12 Recto 57 A" in FM3-Edit on
+ * fw 13 (issue #22), and this table holds exactly that name there.
+ */
+const FM3_NAMED_CAB_BANKS: ReadonlySet<string> = new Set(['FACTORY 1', 'FACTORY 2', 'LEGACY']);
 import { parsePresetDump, extractPresetName } from './presetDump.js';
 import { decodeGen3PresetDump, effectName, Gen3EmptyPresetError } from './presetBody.js';
 import type { Gen3DecodedPreset } from './presetBody.js';
@@ -783,14 +795,22 @@ export function makeReader(opts: {
       // label it from the bank read in the same bulk dump (FM9 fw 12 hardware:
       // Factory 2 #315 = "4x12 1960A 300W 57" on the panel, issue #23).
       const cabSlot = /^type([12])$/.exec(name);
-      if (codec.modelByte === FM9_MODEL_BYTE && cabSlot !== null) {
+      if ((codec.modelByte === FM9_MODEL_BYTE || codec.modelByte === FM3_MODEL_BYTE) && cabSlot !== null) {
         const bankName = `bank${cabSlot[1]}`;
         const bankSchema = catalog.blocks[blockSlugIn]?.params[bankName];
         if (bankSchema !== undefined) {
           try {
             const { param: bankParam } = resolveParamOrThrow(blockSlugIn, bankName, deviceLabel);
             const bank = projectParam(blockSlugIn, bankName, bankParam, bulk, channel).wire_value;
-            const label = typeof bank === 'number' ? FM9_CAB_ROSTERS_BY_BANK[bank]?.[result.wire_value] : undefined;
+            let label: string | undefined;
+            if (typeof bank === 'number' && codec.modelByte === FM9_MODEL_BYTE) {
+              label = FM9_CAB_ROSTERS_BY_BANK[bank]?.[result.wire_value];
+            } else if (typeof bank === 'number') {
+              const bankLabel = bankSchema.enum_values?.[bank];
+              label = bankLabel !== undefined && FM3_NAMED_CAB_BANKS.has(bankLabel)
+                ? FM3_CAB_IRS[bankLabel]?.[result.wire_value]
+                : undefined;
+            }
             if (label !== undefined) return { ...result, display_value: label };
           } catch {
             // bank not readable: keep the numeric ordinal

@@ -41,7 +41,7 @@ export {
 // Enum vocabulary overlay — universal Fractal conventions + AM4-
 // verified shared symbols + III-specific direct overrides. See
 // `enumOverlay.ts` for evidence chain and provenance tagging.
-export { resolveEnumValues, resolveEffectTypeEnum, enumOverlayStats } from './enumOverlay.js';
+export { resolveEnumValues, resolveEffectTypeEnum, resolveDirectEnumOverride, enumOverlayStats } from './enumOverlay.js';
 export type { EnumOverlayEntry, EnumProvenance } from './enumOverlay.js';
 
 // Gen-3 enum set-by-name resolver: name → read-roster ORDINAL (the float32(ordinal)

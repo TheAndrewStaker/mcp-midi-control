@@ -569,7 +569,10 @@ setup from one conversation.
   handles. Hardware-validated via Claude Desktop (10 devices listed; the SPD-SX
   resolved as a mounted drive).
 
-- **macOS one-click install (`.mcpb`).** A Claude Desktop Extension installs the
+- **macOS one-click install (`.mcpb`) packaging.** Correction (2026-11-14): this
+  release added the builder (`npm run build:mcpb`), not a published bundle. No
+  release has attached a `.mcpb`, and none has been installed on a Mac yet. As
+  designed, a Claude Desktop Extension installs the
   server from inside Claude Desktop with no Terminal and no config editing:
   the front door for the accessibility use case (driving gear entirely by voice
   / screen reader). The `.mcpb` carries the prebuilt MIDI engine for its build

@@ -55,6 +55,10 @@ Two shape differences matter for asks on this page:
 | `get_preset` live grid read | hardware-unverified | The four-row grid decode was pinned offline against the field-test capture. Never compared to a real panel |
 | Block list in a stored `get_preset` | hardware-unverified | Named by pairing the stored block chain with the grid. Checked offline against two fw 13 captures, where the older size-based naming dropped Delay, Drive and Chorus |
 | `save_preset` | confirmed | The same Windows session saved to the loaded location; the state survived switching presets and a full power cycle. Saving to a different location than the loaded one is still unrun on the FM3 |
+| Cab IR (`cab.type1` / `type2`) set and read | confirmed | Firmware 13.00, Windows 11 (issue #22): with Factory 2 selected, IR 799 showed "4x12 Recto 57 A" in FM3-Edit, and `get_param` read the live IR number back. 0.9.0 accepts 0..1023 (0.8.0 refused above 188) |
+| Cab IR names in `get_param` | hardware-unverified | Since 0.9.1 a read labels the IR from the FM3's own Factory 1, Factory 2 and Legacy name tables (from its editor cache), so 799 in Factory 2 reads "4x12 Recto 57 A". User and Scratchpad IRs read as the number |
+| Model selection by number (`amp.type`, `drive.type`, `reverb.type`, `delay.model`) | confirmed | Firmware 13.00, on the FM3 screen (issue #22). On the FM3 the delay's model names are on `delay.model`; `delay.type` is the mono, stereo or ping-pong mode |
+| Tempo divisions (`tempo`) | hardware-unverified on the FM3 | The 79-entry list shared by the gen-3 family is confirmed on an FM9 (ordinal 12 shows "1/8 Dot", issue #23) |
 
 Support tier: `community-beta`. This mirrors `capabilities.support_tier` on the
 descriptor at `packages/fractal-gen3/src/configs/fm3.ts`, and preflight fails if
@@ -84,9 +88,7 @@ Nothing on the FM3 is refused for an undecoded wire shape.
 | Blocked capability | Missing evidence | Closed by |
 |---|---|---|
 | Device-true enum NAME rosters wired into the catalog | Not donation-blocked anymore. Device-true display ranges SHIPPED 2026-08-11 from the 2026-06-27 community cache (1831 rows / 39 families, gated by `npm run verify-fm3-ranges`), and that same cache carries the full enum name vocabulary (all 331 amp models named), so mining FM3-true rosters is queued offline engineering work | Engineering (roster mining); DONATE-1 adds fresher-firmware cross-validation |
-
 | Confirmation of the discrete routing classification | The FM3's type and count selectors were classified as discrete by joining sibling evidence on symbol, not on parameter id, because no FM3 catalog round-trip exists yet | SESSION-2 |
-| Named tempo divisions on any gen-3 device | The wire encoding for the TEMPO division select is undecoded | See [axe-fx-iii.md](axe-fx-iii.md) CAPTURE-2 |
 
 ## Before you start
 

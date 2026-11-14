@@ -1072,6 +1072,31 @@ async function readerChecks(): Promise<void> {
     check('fm9 get_param(cab.type1) labels the IR from its bank', res?.wire_value === 315 && res?.display_value === '4x12 1960A 300W 57', JSON.stringify(res));
   }
 
+  // FM3 cab IR index, same shape (issue #22: FM3-Edit on fw 13 shows Factory 2
+  // #800 = "4x12 Recto 57 A" for bank 1 + ordinal 799). The User bank is the
+  // owner's own IRs, so it keeps the numeric ordinal.
+  for (const [bank, ordinal, want] of [[1, 799, '4x12 Recto 57 A'], [2, 5, 5]] as const) {
+    const enc14 = (n: number) => [n & 0x7f, (n >> 7) & 0x7f];
+    const cabParams = FM3_PARAMS_BY_FAMILY['CABINET'] ?? [];
+    const bankPid = cabParams.find((p) => p.name === 'CABINET_BANK1')!.paramId;
+    const typePid = cabParams.find((p) => p.name === 'CABINET_TYPE1')!.paramId;
+    const cabEffectId = resolveEffectId('cab', 1);
+    const stride = Math.max(bankPid, typePid) + 4;
+    const itemCount = stride * 4;
+    const values = Array.from({ length: itemCount }, (_, idx) =>
+      idx % stride === bankPid ? bank : idx % stride === typePid ? ordinal : 0);
+    const burst = [
+      broadcastFrame(0x11, 0x74, [...enc14(cabEffectId), ...enc14(itemCount), 0x07]),
+      broadcastFrame(0x11, 0x75, [0x00, 0x02, ...values.flatMap((v) => packValue16(v))]),
+      broadcastFrame(0x11, 0x76, []),
+    ];
+    const conn = mockConnect({ responder: (out) => (out[5] === 0x1f ? burst : []), ackLatencyMs: 1 });
+    const ctx = { conn, descriptor: FM3_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+    let res: Awaited<ReturnType<NonNullable<DeviceDescriptor['reader']>['getParam']>> | undefined;
+    try { res = await FM3_DESCRIPTOR.reader!.getParam(ctx, 'cab', 'type1'); } catch { /* reported below */ }
+    check(`fm3 get_param(cab.type1) bank ${bank} ordinal ${ordinal} reads ${JSON.stringify(want)}`, res?.wire_value === ordinal && res?.display_value === want, JSON.stringify(res));
+  }
+
   // FM3 device-true enum labels (editor UI data + the fw 13 amp delta, issue
   // #22). A complete device roster replaces the family list rather than
   // merging over it, so the FM3's 27 delay models carry no shared tail.
@@ -1578,10 +1603,47 @@ console.log('\nC13: signed-raw-semitone decode (PITCH/PLEX/SYNTH/REVERB shift, i
     for (const [wire, display] of roundtripPairs) {
       check(`${id} decode(${wire}) = ${display} (captured hardware wire)`, schema.decode(wire) === display, `got ${schema.decode(wire)}`);
     }
-    // SET direction is UNCHANGED: the standard normalized-continuous encode
-    // (the roundtrip's sentWire values were themselves the standard sweep).
+    // SET direction: the range ends and zero are the exact linear wire.
     check(`${id} encode(-24) = 0`, schema.encode(-24) === 0, `got ${schema.encode(-24)}`);
     check(`${id} encode(24) = 65534`, schema.encode(24) === 65534, `got ${schema.encode(24)}`);
+    check(`${id} encode(0) = 32767`, schema.encode(0) === 32767, `got ${schema.encode(0)}`);
+    // Issue #32: the unit TRUNCATES toward zero when it rescales the wire onto
+    // its integer register (the sweep above: 16384 -> -11, 49151 -> +12), so
+    // the exact linear wire for +7 landed as 6 and -5 as -4. Every whole
+    // semitone must survive the unit's own law, and must also survive a unit
+    // that rounds instead.
+    const truncated = (wire: number): number => Math.trunc((wire / 65534) * 48 - 24);
+    const rounded = (wire: number): number => Math.round((wire / 65534) * 48 - 24);
+    let landed = true;
+    for (let st = -24; st <= 24; st++) {
+      const wire = schema.encode(st);
+      if (truncated(wire) !== st || rounded(wire) !== st) landed = false;
+    }
+    check(`${id} every semitone -24..+24 lands on itself under truncation and under rounding`, landed,
+      `+7 -> wire ${schema.encode(7)} -> ${truncated(schema.encode(7))}, -5 -> wire ${schema.encode(-5)} -> ${truncated(schema.encode(-5))}`);
+    check(`${id} the old exact-linear wire reproduces the report (+7 -> 6, -5 -> -4)`, truncated(42324) === 6 && truncated(25941) === -4);
+  }
+  // Issue #32: phaser Order is a 6-entry list of stage counts (2..12), not a
+  // 1..12 count. Its display values are the stage counts; the wire is the
+  // ordinal (ordinal 0 = "2", read in Axe-Edit on an Axe-Fx III).
+  for (const desc of [AXEFX3_DESCRIPTOR, FM9_DESCRIPTOR]) {
+    const order = desc.blocks['phaser']?.params['order'];
+    const enc = (v: number | string): number | string => { try { return order!.encode(v); } catch (e) { return (e as Error).message; } };
+    check(`${desc.id} phaser.order "6" stages encodes to ordinal 2`, enc('6') === 2, `got ${enc('6')}`);
+    check(`${desc.id} phaser.order "12" stages encodes to ordinal 5`, enc('12') === 5, `got ${enc('12')}`);
+    check(`${desc.id} phaser.order ordinal 0 decodes to "2"`, order?.decode(0) === '2', `got ${String(order?.decode(0))}`);
+  }
+  // Issue #32: a param the device's editor defines no range for (an all-zero
+  // cache row: graphic_eq.mix on the III) refuses a write instead of sending
+  // the display number as raw wire. Reads still pass through.
+  {
+    const mix = AXEFX3_DESCRIPTOR.blocks['graphic_eq']?.params['mix'];
+    let refused = '';
+    try { mix?.encode(60); } catch (e) { refused = (e as Error).message; }
+    check('axe-fx-iii graphic_eq.mix write is refused, not sent as raw wire', /cannot be written/.test(refused), `got ${refused || 'no refusal'}`);
+    check('axe-fx-iii graphic_eq.mix still reads', mix?.decode(1234) === 1234);
+    const level = AXEFX3_DESCRIPTOR.blocks['reverb']?.params['mix'];
+    check('axe-fx-iii reverb.mix (a real param) still encodes', typeof level?.encode(50) === 'number');
   }
   // FM3 shares the same firmware symbols (family-wide overlay list); no FM3
   // hardware roundtrip exists yet, but the wiring must still be live.
