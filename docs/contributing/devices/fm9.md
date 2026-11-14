@@ -31,6 +31,7 @@ could test here is already done. The remaining asks are narrow and specific.
 | `switch_scene`, `switch_preset`, `set_bypass` | confirmed | The firmware 11.0 probe run (scenes), and an owner session on firmware 12.0, Windows 11 (all three, issue #23) |
 | Preset and scene rename | confirmed | The legacy rename frame is rejected on firmware 12.0. The `fn=0x01 sub=0x28` preset rename and `sub=0x2B` scene rename both showed on the panel and persisted through a save (issue #23); 0.9.0 uses them |
 | Reading a block's current type or model | hardware-unverified | Read as the bulk read's ordinal, labeled from the roster. The fn=0x01 sub=0x1F name query this used to rely on answers with the roster's first entry whatever the real type (two independent owners, firmware 11 and 12), so it is no longer used |
+| Enum names for every selector | hardware-unverified | Since 0.9.1 all 507 FM9 selectors its fw 12.0 editor cache defines are named from it. That corrected lists the family overlay had wrong: LFO types from ordinal 6 ("Log" sent EXP), `delay.model` from 22, `pitch.tempo`, `inputselect` |
 | `set_param` discrete set-by-name | confirmed | Amp, drive and reverb type by name and cab bank by name, on firmware 12.0 (issue #23). On the FM9 the delay's 29 model names belong to `delay.model`, not `delay.type` (8 values); 0.9.0 moved them, so `set_param(delay, model, "Vintage Digital")` is the call |
 | Cab IR (`cab.type1` / `type2`) | confirmed | 0..1023 within the selected bank; Factory 2 #315 showed "4x12 1960A 300W 57" and Factory 1 #0 "1x4 Pig 57", matching the roster this server labels from (issue #23). The 0..15 cap is gone in 0.9.0 |
 | Tempo divisions (`tempo` on delay and other blocks) | confirmed | The division is an ordinal into the 79-entry list the AM4 uses: 12 showed "1/8 Dot" on firmware 12.0 (issue #23). 0.9.0 ships that list |
@@ -72,7 +73,6 @@ either a key-press or a data gap.
 | Blocked capability | Missing evidence | Closed by |
 |---|---|---|
 | Exact `ms` and `Hz` landing for log-taper knobs | Whether a continuous SET's normalized float is normalized in value space or knob-position space. The catalog round-trip used raw wire values, so it did not pin the curve | CAPTURE-1 |
-| Per-block enum name rosters beyond reverb | The device only emits a model name when a model is actually selected, so the rosters for blocks other than reverb are incomplete | CAPTURE-2 |
 
 ## Before you start
 
@@ -164,30 +164,8 @@ or High **Cut**, to at least five points across its range, pausing at each, and
 Send the capture plus the ordered list of readings. Without the paired readings
 the capture cannot be used.
 
-### CAPTURE-2: Type-dropdown sweep for a block other than reverb
-**Tier: CAPTURE | ~10 minutes | sniffer required | unlocks: per-block enum name rosters**
-
-The wire records the ordinal; a screenshot records the name. Pairing them is
-what builds a roster.
-
-One-time tool setup: [../tools/capture-setup.md](../tools/capture-setup.md).
-
-1. Load a preset with the block you are covering placed. Open FM9-Edit.
-2. **Before capturing:** open that block's **Model** dropdown and screenshot the
-   full list, scrolling slowly until every name is captured. Multiple
-   screenshots are fine.
-3. Start the capture.
-4. With it running, **select** each model **top to bottom**, about two seconds
-   apart, in the same order you photographed.
-5. Stop. Send the capture **plus all screenshots** together.
-
-> Just opening a dropdown sends nothing. Names only cross the wire when you
-> **select** a model. Step through them one at a time. A partial sweep, the top
-> thirty or forty, still helps. The two reasons a previous sweep was unusable:
-> the dropdown was opened rather than stepped through, and the screenshots were
-> omitted so the ordinals had no names to bind to.
-
-Reload the preset afterwards. Nothing is stored.
+CAPTURE-2 (a type-dropdown sweep to build name rosters) is closed: the fw 12.0
+editor cache names every selector, so no capture is needed.
 
 ## Submitting
 

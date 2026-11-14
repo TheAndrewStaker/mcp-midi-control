@@ -43,6 +43,7 @@ import {
   resolveEffectId,
   GEN3_READ_ROSTERS,
   ampOrdinalsExposingParams,
+  AMP_TYPE_VALID_PARAMS,
   III_ROUNDTRIP_DISCRETE,
   III_RANGES,
 } from 'fractal-midi/gen3/axe-fx-iii';
@@ -341,12 +342,24 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
     const compatible = ampOrdinalsExposingParams(distortNames)
       .map((ord) => typeEnum[ord])
       .filter((n): n is string => typeof n === 'string');
+    // Models newer than the validity table (it ends at the firmware it was mined
+    // from; the fw 12 / 32 caches name 5 more amps) are UNKNOWN, not
+    // incompatible: name them so the agent can still offer them, unfiltered.
+    const uncovered = Object.entries(typeEnum)
+      .filter(([ord]) => Number(ord) >= AMP_TYPE_VALID_PARAMS.length)
+      .map(([, name]) => name);
+    const notes = [
+      skipped.length > 0 ? `Skipped (not amp params, treated as always-on): ${skipped.join(', ')}.` : undefined,
+      uncovered.length > 0
+        ? `Not covered by the applicability data (newer firmware), so not filtered: ${uncovered.join(', ')}.`
+        : undefined,
+    ].filter((n): n is string => n !== undefined);
     return {
       ...base,
       compatible_types: compatible,
       total_types: totalTypes,
       applicability_known: true,
-      note: skipped.length > 0 ? `Skipped (not amp params, treated as always-on): ${skipped.join(', ')}.` : undefined,
+      note: notes.length > 0 ? notes.join(' ') : undefined,
     };
   }
 
@@ -364,10 +377,12 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
       scene_count: config.scene_count,
       has_channels: true,
       channel_names: config.channel_names,
-      // Named tempo divisions ("1/4 DOT") have no decoded gen-3 wire value;
-      // the codec refuses to fabricate one. translate_preset strips
-      // division strings bound for gen-3 targets with a warning.
-      named_tempo_divisions: false,
+      // Named tempo divisions ("1/8 Dot") ARE addressable on the grid devices:
+      // a _TEMPO param is an ordinal into the device's own division list (FM9
+      // fw 12 hardware: 12 = "1/8 Dot", issue #23; names from each device's
+      // editor cache). The VP4's enum set refuses, so translate_preset still
+      // strips division strings bound for it, with a warning.
+      named_tempo_divisions: isGrid,
       // gen-3 grid exposes up to 4 of each block type (Amp 1..4, Reverb 1..4,
       // Delay 1..2); the `instance` arg addresses them via resolveEffectId.
       // Serial AM4-shape devices (VP4) are single-instance, like the AM4.

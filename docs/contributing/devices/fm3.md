@@ -83,11 +83,13 @@ surface.
 
 ## Blocked, and on what
 
-Nothing on the FM3 is refused for an undecoded wire shape.
+Nothing on the FM3 is refused for an undecoded wire shape. The community cache
+from issue #8 (firmware 12.0) supplies the display ranges and, since 0.9.1, a
+name for every selector it defines (169 that had none, including the per-scene
+Foot Controller modes), with the fw 13 amp names layered on top.
 
 | Blocked capability | Missing evidence | Closed by |
 |---|---|---|
-| Device-true enum NAME rosters wired into the catalog | Not donation-blocked anymore. Device-true display ranges SHIPPED 2026-08-11 from the 2026-06-27 community cache (1831 rows / 39 families, gated by `npm run verify-fm3-ranges`), and that same cache carries the full enum name vocabulary (all 331 amp models named), so mining FM3-true rosters is queued offline engineering work | Engineering (roster mining); DONATE-1 adds fresher-firmware cross-validation |
 | Confirmation of the discrete routing classification | The FM3's type and count selectors were classified as discrete by joining sibling evidence on symbol, not on parameter id, because no FM3 catalog round-trip exists yet | SESSION-2 |
 
 ## Before you start

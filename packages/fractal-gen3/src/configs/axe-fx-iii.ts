@@ -17,7 +17,7 @@
  *   - `docs/devices/axe-fx-iii/manuals/Axe-Fx-III-MIDI-for-3rd-Party-Devices.txt`
  */
 import type { PresetSpec } from '@mcp-midi-control/core/protocol-generic/types.js';
-import { PARAMS_BY_FAMILY } from 'fractal-midi/gen3/axe-fx-iii';
+import { PARAMS_BY_FAMILY, III_CACHE_ENUM_NAMES } from 'fractal-midi/gen3/axe-fx-iii';
 import type { FractalModernConfig } from '../factory.js';
 import { MODERN_AGENT_GUIDANCE } from './shared.js';
 
@@ -164,6 +164,11 @@ export const AXE_FX_III_CONFIG: FractalModernConfig = {
     'cell-select now sent first is untested) and the live grid read (sub=0x2E).',
   // The III's own catalog — the byte-identity anchor for the family.
   params_by_family: PARAMS_BY_FAMILY,
+  // Device-true enum names from the community Axe-Edit III cache (fw 32.06,
+  // issue #13), joined by (family, paramId): names 488 selectors that had
+  // none and corrects the family-overlay lists that named the wrong ordinal
+  // (LFO types from 6, delay.model from 22, PITCH_TEMPO, inputselect).
+  enum_overrides: III_CACHE_ENUM_NAMES,
   canonical_terms: {
     block: 'block',
     slot: 'grid location (row 1..6, col 1..14)',

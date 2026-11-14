@@ -37,6 +37,7 @@ export {
   type AxeFxIIIParamRange,
   type AxeFxIIIRangeFamilyMeta,
 } from './ranges.generated.js';
+export { III_CACHE_ENUM_NAMES } from './enumNames.generated.js';
 
 // Enum vocabulary overlay — universal Fractal conventions + AM4-
 // verified shared symbols + III-specific direct overrides. See

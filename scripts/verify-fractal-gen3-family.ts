@@ -1415,7 +1415,10 @@ async function liveGridChecks(): Promise<void> {
       check('FM9 find_compatible_types amp+depth: applicability_known', depth.applicability_known === true);
       check('FM9 find_compatible_types amp+depth: a strict subset', depth.compatible_types.length > 0 && depth.compatible_types.length < depth.total_types, `${depth.compatible_types.length}/${depth.total_types}`);
       const drive = fct({ block: 'amp', params: ['drive'] });
-      check('FM9 find_compatible_types amp+drive: universal (all amps)', drive.compatible_types.length === drive.total_types && drive.total_types === 331, `${drive.compatible_types.length}/${drive.total_types}`);
+      // fw 12 cache: 336 amp models; the validity table covers the first 331, and
+      // the 5 newer ones are named in the note as unfiltered, not dropped silently.
+      check('FM9 find_compatible_types amp+drive: universal (every covered amp)', drive.compatible_types.length === 331 && drive.total_types === 336, `${drive.compatible_types.length}/${drive.total_types}`);
+      check('FM9 find_compatible_types names the uncovered fw 12 amps', /not filtered: .*PVH 6160 Block Clean/.test(drive.note ?? ''), String(drive.note));
       const reverb = fct({ block: 'reverb', params: ['time'] });
       check('FM9 find_compatible_types non-amp: applicability_known false', reverb.applicability_known === false);
     }
@@ -1560,6 +1563,36 @@ console.log('\nC11: 0x64 multipurpose-response reject predicate hardening:');
   const stream = [0xf0, 0x00, 0x01, 0x74, 0x11, 0x64, 1, 2, 3, 4, 5, 6, 7, 8, 0x00, 0xf7];
   check('long 0x64 frame (payload>4) is NOT a reject — length guard',
     fm3.isMultipurposeResponse(stream) === false);
+}
+
+console.log('\nCache-derived enum names (III issue #13 cache fw 32.06, FM9 fw 12.0 cache):');
+{
+  // Each case: the device cache's label at an ordinal the family overlay used
+  // to name differently, so set-by-name sent the wrong value.
+  const cases: Array<[string, string, string | number, number]> = [
+    ['delay', 'lfo1type', 'Log', 6],          // overlay had Smooth at 6, Log at 7 (= EXP)
+    ['delay', 'lfo1type', 'Trapezoid', 8],
+    ['chorus', 'lfotype', 'Astable', 9],
+    ['delay', 'model', 'Zephyr', 22],         // overlay had Pan Delay at 22
+    ['delay', 'model', 'Pan Delay', 24],
+    ['pitch', 'tempo', '1/64 Trip', 0],       // PITCH_TEMPO has no "None": the AM4 list was one off
+    ['pitch', 'tempo', '1/64', 1],
+    ['amp', 'inputselect', 'SUM L+R', 2],     // overlay had L+R at 0
+    ['amp', 'type', 'Deluxe Tweed Bright', 283],
+    ['reverb', 'type', 'Small Room', 0],      // shipped spelling kept over "Room: Small Room"
+    ['reverb', 'type', 'Asylum Hall', 36],
+  ];
+  for (const desc of [AXEFX3_DESCRIPTOR, FM9_DESCRIPTOR]) {
+    for (const [block, key, name, ord] of cases) {
+      const schema = desc.blocks[block]?.params[key];
+      let got: unknown;
+      try { got = schema?.encode?.(name); } catch (e) { got = (e as Error).message; }
+      check(`${desc.id} ${block}.${key} "${name}" encodes ordinal ${ord}`, got === ord, String(got));
+    }
+    // A selector that had no names at all now has the device's own.
+    const knee = desc.blocks['compressor']?.params['knee']?.enum_values;
+    check(`${desc.id} compressor.knee is named from the cache`, knee?.[0] === 'HARD', JSON.stringify(knee?.[0]));
+  }
 }
 
 console.log('\nC12: 5-septet float32 codec vs independent captured vectors (ForgeFX / fm3-protocol):');

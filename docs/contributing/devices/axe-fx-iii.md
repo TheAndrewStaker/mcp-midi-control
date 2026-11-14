@@ -71,11 +71,18 @@ Nothing on the III is blocked in the strict sense: no capability is refused for
 an undecoded wire shape. Everything above either is confirmed or is
 evidence-backed and shipping while it waits for a key-press.
 
+The community cache from issue #13 (firmware 32.06) now supplies both the
+device-true display ranges (gated by `npm run verify-iii-ranges`) and every
+enum name: since 0.9.1, all 546 III selectors the cache defines are named from
+it (`scripts/gen-gen3-enum-names-from-cache.ts`). That corrected lists the
+family overlay had wrong, so a set by name sent a different value: LFO types
+from ordinal 6, `delay.model` from 22, `pitch.tempo` (no "None" on the device),
+and `inputselect`. Untested on hardware; the names are the editor's own.
+
 One genuine data gap remains, and it is not a wire shape:
 
 | Blocked capability | Missing evidence | Closed by |
 |---|---|---|
-| Device-true enum NAME rosters wired into the catalog | Not donation-blocked anymore. Device-true display ranges SHIPPED 2026-08-11 from the 2026-07-02 community cache (1909 rows / 43 families, gated by `npm run verify-iii-ranges`; where the cache and the 2026-06-18 round-trip oracle disagree, the round-trip wins). That same cache carries the full enum name vocabulary (all 336 amp models named), so mining III-true rosters is queued offline engineering work | Engineering (roster mining); DONATE-1 adds fresher-firmware cross-validation |
 | Exact `ms` and `Hz` landing for log-taper knobs | Whether the normalized float a continuous SET carries is normalized in value space or in knob-position space. The two readings differ a lot mid-range | CAPTURE-1 |
 
 ## Before you start

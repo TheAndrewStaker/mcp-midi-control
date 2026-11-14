@@ -15,7 +15,7 @@
  * Identity Reply, so a Fractal-native query is the ID path. community-beta
  * (the explicit-effectId SET path is still owner-round-trip pending).
  */
-import { FM9_PARAMS_BY_FAMILY, FM9_ENUM_OVERRIDES } from 'fractal-midi/gen3/fm9';
+import { FM9_PARAMS_BY_FAMILY, FM9_ENUM_OVERRIDES, FM9_CACHE_ENUM_NAMES } from 'fractal-midi/gen3/fm9';
 import type { FractalModernConfig } from '../factory.js';
 import {
   MODERN_AGENT_GUIDANCE,
@@ -68,7 +68,10 @@ export const FM9_CONFIG: FractalModernConfig = {
   // ordinal IS the discrete-SET value, so these are read labels AND settable by
   // name across the whole roster. FM9-specific (the family-shared overlay leaves
   // these numeric for the III/FM3). See enumOverrides.ts / rosters.generated.ts.
-  enum_overrides: FM9_ENUM_OVERRIDES,
+  // The fw 12.0 cache names every enum (FM9_CACHE_ENUM_NAMES) and wins over the
+  // fw 11.0 anchor-walk rosters for the symbols both carry: same ordinals (the
+  // hardware anchors hold in both), plus the fw 12 names (amp 283, 331-335).
+  enum_overrides: { ...FM9_ENUM_OVERRIDES, ...FM9_CACHE_ENUM_NAMES },
   canonical_terms: {
     block: 'block',
     slot: 'grid location (row 1..6, col 1..14)',
