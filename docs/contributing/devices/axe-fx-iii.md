@@ -114,9 +114,10 @@ Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
 **Tier: SESSION | ~5 minutes | writes to the working buffer, self-restoring | unlocks: `set_block` placement**
 
 Set-by-name, `set_bypass` and `switch_scene` are confirmed (issue #25). What a
-new run on 0.9.0 or later still settles is `set_block`: under 0.8.0 the probe
-reported a pass while the block replaced the one at the cursor, and 0.9.0 now
-sends a cell-select before every insert. Check the grid in Axe-Edit III, not
+new run on 0.9.1 or later still settles is `set_block`: under 0.8.0 the probe
+reported a pass while the block replaced the one at the cursor, 0.9.0 sends a
+cell-select before every insert, and 0.9.1 lets `set_block` place every III grid
+block (issue #35). Check the grid in Axe-Edit III, not
 only the probe's verdict.
 
 Quit Axe-Edit III first, then:
@@ -213,7 +214,8 @@ Reload the preset afterwards to revert. Nothing is stored.
 
 CAPTURE-2 (the tempo-division selector) is closed: the division is an ordinal
 into the same 79-entry list the AM4 uses, confirmed on an FM9 (ordinal 12 shows
-"1/8 Dot", issue #23), and 0.9.0 ships that list on every gen-3 device.
+"1/8 Dot", issue #23). 0.9.0 ships that list on every gen-3 device, and from
+0.9.1 the agent sets `tempo` by name.
 
 ### CAPTURE-3: Receive one preset with Fractal-Bot
 **Tier: CAPTURE | ~5 minutes | sniffer plus Fractal-Bot | unlocks: frame-count confirmation**
