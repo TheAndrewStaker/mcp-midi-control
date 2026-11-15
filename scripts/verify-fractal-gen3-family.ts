@@ -49,6 +49,8 @@ import type { DeviceDescriptor } from '@mcp-midi-control/core/protocol-generic/t
 import { DispatchError } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { encodeValue, resolveBlockName } from '@mcp-midi-control/core/protocol-generic/dispatcher/resolvers.js';
 import { assertInstanceSupported } from '@mcp-midi-control/core/protocol-generic/dispatcher/core.js';
+import { collectPhantomParamWarnings } from '@mcp-midi-control/core/protocol-generic/dispatcher/params.js';
+import { _resetBlockLayoutCacheForTests } from '@mcp-midi-control/core/protocol-generic/dispatcher/blockLayoutCache.js';
 import {
   clearRegistry,
   registerDevice,
@@ -1370,6 +1372,68 @@ await readerChecks();
 // adopted amp type-knob applicability (findCompatibleTypes) on the FM9 descriptor.
 async function liveGridChecks(): Promise<void> {
   console.log('\nGen-3 live grid read + amp applicability (mock connection):');
+
+  // (0) Issue #35: a write to an UNPLACED block acked silently. The gen-3 reader
+  // now exposes getBlockLayoutSnapshot (one grid read), so set_param's existing
+  // phantom-param / routing-mask pre-flight fires on the III / FM3 / FM9.
+  {
+    for (const d of [AXEFX3_DESCRIPTOR, FM3_DESCRIPTOR, FM9_DESCRIPTOR]) {
+      check(`${d.id} reader exposes getBlockLayoutSnapshot`, typeof d.reader?.getBlockLayoutSnapshot === 'function');
+    }
+    check('vp4 reader has no getBlockLayoutSnapshot (no grid)', VP4_DESCRIPTOR.reader?.getBlockLayoutSnapshot === undefined);
+    const conn = mockConnect({
+      // Amp 1 placed + cabled, Reverb 1 placed with no input cable, Delay not placed.
+      responder: makeGen3BroadcastMockResponder({ modelByte: 0x10, placedEffectIds: [58, 66], uncabledEffectIds: [66] }),
+      ackLatencyMs: 1,
+    });
+    const ctx = { conn, descriptor: AXEFX3_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+    const snap = await AXEFX3_DESCRIPTOR.reader!.getBlockLayoutSnapshot!(ctx);
+    check('III layout: amp, reverb and input placed', snap.placedBlocks.has('amp') && snap.placedBlocks.has('reverb') && snap.placedBlocks.has('input'), [...snap.placedBlocks].join(','));
+    check('III layout: delay not placed', !snap.placedBlocks.has('delay'));
+    check('III layout: off-grid blocks (tuner) never reported unplaced', snap.placedBlocks.has('tuner'),[...snap.placedBlocks].join(','));
+    check('III layout: uncabled reverb is unrouted, amp is not', snap.unroutedBlocks?.has('reverb') === true && snap.unroutedBlocks?.has('amp') === false, [...(snap.unroutedBlocks ?? [])].join(','));
+    _resetBlockLayoutCacheForTests();
+    const phantom = await collectPhantomParamWarnings(AXEFX3_DESCRIPTOR, ctx, 'delay', 'mix');
+    check('III set_param to unplaced delay carries the not-placed warning', phantom.length === 1 && /no 'delay'/.test(phantom[0].info), JSON.stringify(phantom));
+    const placedOk = await collectPhantomParamWarnings(AXEFX3_DESCRIPTOR, ctx, 'amp', 'gain');
+    check('III set_param to placed amp carries no warning', placedOk.length === 0, JSON.stringify(placedOk));
+    _resetBlockLayoutCacheForTests();
+  }
+
+  // (0b) Issue #35: short III Resonator / Looper dumps. The legacy /4 split put
+  // Resonator 80 at 4 x 20 (paramIds 20..39 unreadable: the reported 20) and a
+  // Looper 72 at 4 x 18 (paramIds 18..23: the reported 6). The III's own cache
+  // strides (Resonator 40; Looper 24 via the shared section 50) split them
+  // 2 x 40 and 3 x 24.
+  {
+    const conn = mockConnect({
+      responder: makeGen3BroadcastMockResponder({
+        modelByte: 0x10,
+        placedEffectIds: [162, 166],
+        itemCountFor: (eid) => (eid === 162 ? 80 : eid === 166 ? 72 : undefined),
+        valueAt: (_eid, i) => i * 100,
+      }),
+      ackLatencyMs: 1,
+    });
+    const ctx = { conn, descriptor: AXEFX3_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+    for (const [slug, chan] of [['resonator', 'A'], ['looper', 'C']] as const) {
+      const keys = Object.keys(AXEFX3_DESCRIPTOR.blocks?.[slug]?.params ?? {});
+      const failed: string[] = [];
+      for (const k of keys) {
+        try {
+          await AXEFX3_DESCRIPTOR.reader!.getParam(ctx, slug, k, chan);
+        } catch (err) {
+          failed.push(`${k}: ${err instanceof Error ? err.message.slice(0, 60) : String(err)}`);
+        }
+      }
+      check(`III ${slug}: every catalog param reads from the short dump (${keys.length})`, keys.length > 0 && failed.length === 0, failed.slice(0, 3).join(' | '));
+    }
+    // Channel B of the Resonator is the second 40-value copy.
+    const resKeys = Object.keys(AXEFX3_DESCRIPTOR.blocks?.resonator?.params ?? {});
+    const a = await AXEFX3_DESCRIPTOR.reader!.getParam(ctx, 'resonator', resKeys[0], 'A');
+    const b = await AXEFX3_DESCRIPTOR.reader!.getParam(ctx, 'resonator', resKeys[0], 'B');
+    check('III resonator channel B reads the second 40-value copy', b.wire_value - a.wire_value === 4000, `A=${a.wire_value} B=${b.wire_value}`);
+  }
 
   // (a) grid available → live_grid positioned, routing_omitted false.
   {

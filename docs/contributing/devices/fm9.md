@@ -39,6 +39,7 @@ could test here is already done. The remaining asks are narrow and specific.
 | `get_preset` live grid read | confirmed | Used as the read-back for every placement and cable in the firmware 12.0 session, and it matched the panel (issue #23). Its `route_flag` is a bitmask of source rows |
 | Block list in a stored `get_preset` | hardware-unverified | Under 0.8.0 this list showed blocks the preset does not hold (issue #23). Since 0.9.0 it names stored blocks from the grid; not yet re-checked on an FM9. The stored read's reverb `scene_bypass` disagreed with the panel in the same report and is not yet explained |
 | Live CPU and output meters inside `get_preset` | hardware-unverified | Decoded from the same grid frame, not yet front-panel confirmed |
+| Writes to a block that is not in the preset | warns, hardware-unverified | Since 0.9.1 `set_param` / `set_params` read the live grid once (cached 5 s) and attach a warning when the block is not placed, or is placed with no input cable. An Axe-Fx III acknowledges such a write and reads back the last value written (issue #35), so the ack alone cannot tell |
 | `export_preset` | hardware-unverified | Preset receive is confirmed on this device; the container is self-validating against the device's own CRC |
 | `import_preset` | not implemented (refuses) | The gen-3 writer has no byte-restore path yet; the unified verb returns a capability error rather than emitting an unverified push |
 

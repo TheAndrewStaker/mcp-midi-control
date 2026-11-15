@@ -46,6 +46,7 @@ import {
   AMP_TYPE_VALID_PARAMS,
   III_ROUNDTRIP_DISCRETE,
   III_RANGES,
+  III_RANGE_SECTIONS,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import {
   VP4_MODEL_ID,
@@ -53,8 +54,8 @@ import {
   buildVp4Save,
   buildVp4SetParam,
 } from 'fractal-midi/gen3/vp4';
-import { FM9_RANGES, FM9_ROUNDTRIP_DISCRETE } from 'fractal-midi/gen3/fm9';
-import { FM3_FAMILY_JOIN_DISCRETE, FM3_RANGES } from 'fractal-midi/gen3/fm3';
+import { FM9_RANGES, FM9_RANGE_SECTIONS, FM9_ROUNDTRIP_DISCRETE } from 'fractal-midi/gen3/fm9';
+import { FM3_FAMILY_JOIN_DISCRETE, FM3_RANGES, FM3_RANGE_SECTIONS } from 'fractal-midi/gen3/fm3';
 import { createModernCatalog, type AxeFxIIIParam, type DeviceRangeTable } from './catalog.js';
 
 /** FM9 SysEx model byte: its device-true editor-cache ranges (FM9_RANGES) take
@@ -98,6 +99,16 @@ const DEVICE_RANGES_BY_MODEL: Readonly<Record<number, DeviceRangeTable>> = {
   [III_MODEL_ID]: III_RANGES,
   [FM9_MODEL_ID]: FM9_RANGES,
   [FM3_MODEL_ID]: FM3_RANGES,
+};
+
+/** Per-family fn=0x1F wire stride from each device's own editor cache (reader strideOf). */
+const WIRE_STRIDES_BY_MODEL: Readonly<Record<number, Readonly<Record<string, { readonly stride: number }>>>> = {
+  // LOOPER: the III cache's section 50 (24 records) stayed unmapped by the
+  // range generator's voting floor; FM3 and FM9 both name section 50 LOOPER
+  // with stride 24, so the III gets that stride (stride only, no ranges).
+  [III_MODEL_ID]: { ...III_RANGE_SECTIONS, LOOPER: { stride: 24 } },
+  [FM9_MODEL_ID]: FM9_RANGE_SECTIONS,
+  [FM3_MODEL_ID]: FM3_RANGE_SECTIONS,
 };
 import { makeReader } from './reader.js';
 import { makeWriter } from './writer.js';
@@ -417,6 +428,7 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
       // (the maxPid stride floor is unsound on a mined-superset catalog like
       // the III's) — see reader.ts strideOf.
       deviceTrueCatalog: config.device_true_roster ?? false,
+      wireStrideByFamily: WIRE_STRIDES_BY_MODEL[config.model_byte],
     }),
     writer: makeWriter({
       codec,

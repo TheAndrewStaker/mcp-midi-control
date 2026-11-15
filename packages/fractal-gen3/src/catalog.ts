@@ -725,9 +725,14 @@ function buildParamSchema(
       // the device's own behaviour is the authority on kind.
       // A cache-enum param that gained names through the exact-symbol overlay
       // (PHASER_ORDER, a 'count' in the catalog) stays 'enum' as well.
+      // A 'knob_0_10' label inferred from the AM4 that the device's own cache
+      // range contradicts (chorus drive 0.5..500, amp bias 0..100, issue #35)
+      // reports the generic 'knob'; display_min/max carry the real span.
       unit: deviceEnumNoNames || roundtripDiscrete || (enumValues !== undefined && deviceRange?.kind === 'enum')
         ? 'enum'
-        : param.unit,
+        : param.unit === 'knob_0_10' && useCacheFloatBounds && (displayMin !== 0 || displayMax !== 10)
+          ? 'knob'
+          : param.unit,
       display_min: displayMin,
       display_max: displayMax,
       enum_values: enumValues,
