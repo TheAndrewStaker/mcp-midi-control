@@ -110,7 +110,7 @@ const WIRE_STRIDES_BY_MODEL: Readonly<Record<number, Readonly<Record<string, { r
   [FM9_MODEL_ID]: FM9_RANGE_SECTIONS,
   [FM3_MODEL_ID]: FM3_RANGE_SECTIONS,
 };
-import { makeReader } from './reader.js';
+import { gen3PlaceableBlocks, makeReader } from './reader.js';
 import { makeWriter } from './writer.js';
 
 /** Wire response window — same budget the III device-namespaced tools use. */
@@ -420,6 +420,8 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
     canonical_terms: config.canonical_terms,
     blocks: catalog.blocks,
     block_aliases: shortBlockNames(catalog.blocks),
+    // The serial VP4 refuses set_block, so only grid devices advertise blocks.
+    ...(isGrid ? { placeable_blocks: gen3PlaceableBlocks(catalog, deviceLabel) } : {}),
     reader: makeReader({
       codec, catalog, deviceLabel,
       getResponseTimeoutMs: GET_RESPONSE_TIMEOUT_MS,

@@ -13,7 +13,7 @@
 | Read (read-only) | 20 |
 | Write (reversible) | 26 |
 | Write (destructive) | 9 |
-| Average description length | 792 chars |
+| Average description length | 790 chars |
 | Tools over 600 chars | 32 |
 | Tools over 1000 chars | 8 |
 
@@ -70,7 +70,7 @@ Working-buffer edits and navigation, reversible by switching presets. Not destru
 | `send_reset_controllers` | Reset Controllers | 243 | Reset All Controllers (CC 121) on a channel: pitch bend, mod wheel, expression, channel pressure, etc. |
 | `send_sequence` | Send Sequence | 321 | Play a timed sequence of MIDI notes (arpeggios, riffs, test patterns). |
 | `send_song_position` | Set Song Position | 252 | Send MIDI Song Position Pointer (0xF2): jump a sequencer / drum machine to a specific beat. |
-| `set_block` | Place Block | 698 ⚠ | Place ONE block, or clear a slot (block_type "none"), on a single preset. |
+| `set_block` | Place Block | 605 ⚠ | Place ONE block, or clear a slot (block_type "none"), on a single preset. |
 | `set_bypass` | Bypass Block | 381 | Silence (bypassed=true) or activate (bypassed=false) a block on the currently-active scene. |
 | `set_macro` | Set Macro | 425 | Set a Macro control (CCs 16-23 on the Hydrasynth; CC range varies by device). |
 | `set_macro_route` | Set Macro Route | 998 ⚠ | Assign one of a performance Macro's (1-8) destinations by NAME on the Hydrasynth macro page (up to 8 each); allocates a free slot and writes target + depth +... |

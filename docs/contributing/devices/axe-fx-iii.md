@@ -39,6 +39,7 @@ device.
 | `save_preset` | confirmed | On a Mk I, firmware 32.06: the overwrite gate refused a save onto an occupied location, the same save with `confirm_overwrite` landed at exactly that location with the edited gain, and the neighbouring locations were untouched (issue #25). The tool also reads the stored name back after a save and reports a mismatch as not acknowledged |
 | Live meters in `get_preset` | output meters only | The CPU figure is omitted on the III: the same sweep read 72 % where the front panel showed 20.0 %, so the sibling formula is falsified here and one reading cannot pin a new one |
 | Writes to a block that is not in the preset | warns, hardware-unverified | The III acknowledges such a write and reads back the last value written, so neither the ack nor a read can tell (issue #35). Since 0.9.1 `set_param` / `set_params` read the live grid once (cached 5 s) and attach a warning when the block is not placed, or is placed with no input cable |
+| Short block names (`vol_pan`, `tremolo`, `megatap`, `ring_mod`, `multi_delay`, "Tone Match") | resolve, hardware-unverified | `set_param`, `get_param` and `set_bypass` take them since 0.9.0; `set_block` takes the same names since 0.9.1 (it needed the full catalog name before, issue #35) |
 | Resonator and Looper reads | hardware-unverified | The same sweep left 20 Resonator and 6 Looper params unreadable: the counts fit a Resonator dump of 2 channels x 40 and a Looper dump of 3 x 24, which the old 4-channel split cut short. Since 0.9.1 the reader splits each block by the stride in the III's own editor cache (issue #13) |
 | `include_channel_state` on the active `get_preset` | not honoured, says so | Slots carry channel A only: all four channels of every placed block would pass the response size limit. The response now says so; read other channels with `get_params` and a `channel` per query |
 | `export_preset` | active buffer: no answer; stored location: hardware-unverified | On a Mk I, firmware 32.06, the active-buffer request (fn 0x43) got no answer (issue #35). An export by location uses the stored dump, which the III answers; its container is self-validating against the device's own CRC |
@@ -173,7 +174,9 @@ Quit Axe-Edit III, then:
 - **Windows release package:** double-click `axefx3-probe.cmd`.
 - **macOS or a source checkout:** `npm run axefx3:probe`.
 
-Send back `axe-fx-iii-probe-output.json`.
+Send back the JSON file it writes: `axefx3-probe-output.json` on your Desktop
+from the Windows package, or `axe-fx-iii-probe-output.json` in the checkout
+folder from `npm run`.
 
 If you would rather send everything the device will say about itself in one
 sweep, the read-only [harvest script](../tools/harvest-script.md) covers more

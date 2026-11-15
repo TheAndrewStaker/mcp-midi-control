@@ -48,6 +48,7 @@ import {
 import type { DeviceDescriptor } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { DispatchError } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { encodeValue, resolveBlockName } from '@mcp-midi-control/core/protocol-generic/dispatcher/resolvers.js';
+import { resolveSetBlockType } from '@mcp-midi-control/core/protocol-generic/dispatcher/layout.js';
 import { assertInstanceSupported } from '@mcp-midi-control/core/protocol-generic/dispatcher/core.js';
 import { collectPhantomParamWarnings } from '@mcp-midi-control/core/protocol-generic/dispatcher/params.js';
 import { _resetBlockLayoutCacheForTests } from '@mcp-midi-control/core/protocol-generic/dispatcher/blockLayoutCache.js';
@@ -1817,6 +1818,14 @@ console.log('\nC13: signed-raw-semitone decode (PITCH/PLEX/SYNTH/REVERB shift, i
   let stillRefuses = false;
   try { resolveBlockName(iii, 'wobble'); } catch (e) { stillRefuses = e instanceof DispatchError && e.code === 'unknown_block'; }
   check('axe-fx-iii: a name that is no block still refuses with unknown_block', stillRefuses);
+  // Issue #35: set_block took only the full catalog name while set_param /
+  // set_bypass took the short one. It now resolves the same names, and a
+  // non-block placement word still reaches the writer unchanged.
+  const setBlockWrong = expectations.filter(([typed, want]) => resolveSetBlockType(iii, typed) !== want);
+  check(`axe-fx-iii: set_block resolves the same ${expectations.length} short and typed names`,
+    setBlockWrong.length === 0, setBlockWrong.map(([t, w]) => `${t} -> ${w}`).join(', '));
+  check('axe-fx-iii: set_block passes "none" and "shunt" through to the writer unchanged',
+    resolveSetBlockType(iii, 'none') === 'none' && resolveSetBlockType(iii, 'shunt') === 'shunt');
   for (const d of MODERN_FRACTAL_DESCRIPTORS) {
     const dangling = Object.entries(d.block_aliases ?? {}).filter(([short, full]) => !(full in d.blocks) || short in d.blocks);
     check(`${d.id}: every short name points at a block this device has, and shadows none`,

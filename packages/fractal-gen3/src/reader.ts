@@ -480,6 +480,26 @@ export function liveGridView(frame: number[], modelByte: number): Gen3GridCellVi
  * Unrouted: every cell of the block sits past column 0 with an empty cable
  * mask (no input from the previous column). Column 0 is fed by the input.
  */
+/**
+ * Catalog blocks a grid writer can place: on the grid (effect id 37 or above)
+ * and addressable. Feeds the descriptor's `placeable_blocks`.
+ */
+export function gen3PlaceableBlocks(catalog: ModernCatalog, deviceLabel: string): readonly string[] {
+  const FIRST_GRID_EFFECT_ID = 37;
+  const out: string[] = [];
+  for (const slug of Object.keys(catalog.blocks)) {
+    let block;
+    try {
+      ({ block } = catalog.resolveBlockOrThrow(slug, deviceLabel));
+    } catch {
+      continue;
+    }
+    if (block.firstId === null || block.addressable === false || block.firstId < FIRST_GRID_EFFECT_ID) continue;
+    out.push(slug);
+  }
+  return Object.freeze(out.sort());
+}
+
 export function gen3LayoutSnapshot(
   grid: readonly Gen3GridCellView[],
   catalog: ModernCatalog,

@@ -2928,6 +2928,14 @@ export interface DeviceDescriptor {
   block_aliases?: Readonly<Record<string, string>>;
   /** For `set_block(block_type=...)`. Optional — devices may not expose typed slots. */
   block_types?: Readonly<Record<string, BlockTypeMeta>>;
+  /**
+   * Blocks `set_block` can place on a device that declares no `block_types`
+   * (the gen-3 grid devices, whose placement vocabulary IS the catalog).
+   * Feeds the `set_block` block_type schema together with the short names
+   * in `block_aliases` that point at them. Utilities and off-grid blocks
+   * (Tuner, Controllers, Scene MIDI) are left out.
+   */
+  placeable_blocks?: readonly string[];
 
   // -- adapters --
   reader: DeviceReader;
