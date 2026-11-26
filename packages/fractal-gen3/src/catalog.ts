@@ -278,6 +278,8 @@ interface CalibrationOpts {
   readonly displayMin: number;
   readonly displayMax: number;
   readonly displayScale: 'linear' | 'log10';
+  /** decimals a decoded value is rounded to (2 unless the device cache pins its printed step) */
+  readonly decimals?: number;
 }
 
 /**
@@ -305,6 +307,56 @@ export interface DeviceParamRange {
   readonly scale?: number;
   /** The editor's per-row type bitfield; its low byte carries the taper (see deviceFloatView). */
   readonly typecode?: number;
+  /** Front-panel increment in pre-scale units (display step = step * scale). */
+  readonly step?: number;
+}
+
+/**
+ * Decimals a float cache row's value prints with: the LOW NIBBLE of its editor
+ * typecode ("500 ms" 0x430 -> 0, "18.4 %" 0x531 -> 1, "1.000" 0x43 -> 3),
+ * capped at 3. 0x52 knobs keep 2 (their window is remapped to 0..10), as does a
+ * row without a typecode.
+ *
+ * Evidence, measured 2026-11-26:
+ *   - In-device, on the Axe-Fx II: its own editor cache, joined to the
+ *     decimals its front panel prints (fitted from 10,631 device labels), has
+ *     nibble == printed decimals on 398 of 413 params. The misses are mostly
+ *     log-frequency rows (0x24x) the panel prints with one digit fewer; the
+ *     only one that would lose a digit the panel shows is chorus.mix (0x570),
+ *     which the step override below fixes.
+ *     (`scripts/_research/review-typecode-decimals.ts`)
+ *   - FM3 fw 12 panel text (community PR #24): input trim "1.000" is
+ *     DISTORT_TRIM 0x43 (nibble 3); delay "300 ms" is 0x430 (0).
+ *   - Gen-3 rows against the II's decimals for the same (block, name): 89/93
+ *     (III, FM9), 87/91 (FM3). Fixed 2 decimals matched 18/93.
+ * The cache `step` was tried first and rejected: a step of 1 on 0x431 rows
+ * (pitch delay/splice, multitap times, reverb delay) would print "12.5 ms" as
+ * 13 where the II prints 1 decimal (`review-ii-step-rule.ts`).
+ *
+ * Guard: a nibble that leaves fewer than 10 printed steps across the row's
+ * window is not taken as the print (a 0..1 "percent" row with nibble 0 would
+ * read only 0 or 1); such rows keep 2 decimals, exactly as before.
+ */
+export function devicePrintDecimals(deviceRange: DeviceParamRange): number {
+  if (deviceRange.kind !== 'float' || deviceRange.typecode === undefined) return 2;
+  if ((deviceRange.typecode & 0xff) === 0x52) return 2;
+  let d = Math.min(3, deviceRange.typecode & 0xf);
+  // A clean power-of-ten panel increment finer than the nibble wins: the 0x570
+  // mixes (CHORUS/FILTER/PLEX) step 0.1 % like every 0x571 mix, and the II's own
+  // 0x570 chorus.mix prints "25.2 %".
+  if (deviceRange.step !== undefined && deviceRange.scale !== undefined && deviceRange.step * deviceRange.scale > 0) {
+    const exp = Math.log10(deviceRange.step * deviceRange.scale);
+    const sd = -Math.round(exp);
+    if (Math.abs(exp + sd) < 1e-9 && sd > d && sd <= 3) d = sd;
+  }
+  const steps = Math.abs(deviceRange.displayMax - deviceRange.displayMin) * 10 ** d;
+  return steps >= 10 ? d : 2;
+}
+
+/** Digits after the point `x` needs (0..3; 3 for anything finer). */
+function decimalsOf(x: number): number {
+  for (let d = 0; d < 3; d++) if (Math.abs(Math.round(x * 10 ** d) - x * 10 ** d) < 1e-9) return d;
+  return 3;
 }
 
 /**
@@ -328,8 +380,10 @@ export function deviceFloatView(deviceRange: DeviceParamRange): {
 } {
   const tc = deviceRange.typecode;
   if (tc !== undefined && (tc & 0xff) === 0x52) return { displayMin: 0, displayMax: 10, forceScale: 'linear' };
-  const displayMin = roundDisplay(deviceRange.displayMin);
-  const displayMax = roundDisplay(deviceRange.displayMax);
+  // bounds keep at least 2 decimals, 3 where the row prints 3 (0.316, not 0.32)
+  const boundDecimals = Math.max(2, devicePrintDecimals(deviceRange));
+  const displayMin = roundDisplay(deviceRange.displayMin, boundDecimals);
+  const displayMax = roundDisplay(deviceRange.displayMax, boundDecimals);
   if (tc !== undefined && (tc & 0xf0) === 0x40 && displayMin > 0 && displayMax > displayMin) {
     return { displayMin, displayMax, forceScale: 'log10' };
   }
@@ -448,7 +502,12 @@ function resolveCalibration(
   const displayScale: 'linear' | 'log10' = forceScale
     ?? (scaling === 'log10' || HZ_CUT_LOG10_PARAMS.has(param.name) ? 'log10' : 'linear');
   if (displayScale === 'log10' && (displayMin <= 0 || displayMax <= 0)) return undefined;
-  return { displayMin, displayMax, displayScale };
+  // Print precision: the cache row's clean step, but never fewer decimals than
+  // the bounds carry, so decode(0) and decode(65534) land exactly on them.
+  const decimals = deviceRange !== undefined && deviceRange.kind === 'float'
+    ? Math.max(devicePrintDecimals(deviceRange), decimalsOf(displayMin), decimalsOf(displayMax))
+    : 2;
+  return { displayMin, displayMax, displayScale, decimals };
 }
 
 function makeCalibratedEncode(
@@ -471,7 +530,7 @@ function makeCalibratedEncode(
 }
 
 function makeCalibratedDecode(cal: CalibrationOpts): ParamSchema['decode'] {
-  return (wire: number): number => roundDisplay(wireToDisplay(wire, cal));
+  return (wire: number): number => roundDisplay(wireToDisplay(wire, cal), cal.decimals ?? 2);
 }
 
 /**

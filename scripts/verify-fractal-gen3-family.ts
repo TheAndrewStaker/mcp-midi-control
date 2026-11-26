@@ -21,6 +21,7 @@ import {
   VP4_DESCRIPTOR,
   MODERN_FRACTAL_DESCRIPTORS,
 } from '@mcp-midi-control/fractal-gen3/device.js';
+import { devicePrintDecimals, SIGNED_RAW_SEMITONE_PARAMS } from '@mcp-midi-control/fractal-gen3/catalog.js';
 import {
   encode16to3,
   huffmanCompress,
@@ -1859,6 +1860,81 @@ console.log('\nC13: signed-raw-semitone decode (PITCH/PLEX/SYNTH/REVERB shift, i
         const f = midFrac(lowcut, a, z, Math.sqrt(a * z));
         check(`${d.id}: reverb.lowcut stays log10 (the BK-096 field point)`, Math.abs(f - 0.5) < 0.01, `fraction ${f.toFixed(3)}`);
       }
+    }
+  }
+
+  // Print precision from the device cache (2026-11-26): the low nibble of the
+  // row's editor typecode is the decimals the panel prints. In-device on the
+  // Axe-Fx II (its own cache vs its own panel text): 398 of 413. FM3 panel
+  // text (PR #24): input trim "1.000" = DISTORT_TRIM 0x43.
+  // (scripts/_research/review-typecode-decimals.ts)
+  console.log('\nPrint precision from the editor typecode nibble:');
+  {
+    const row = (typecode: number | undefined, displayMin = 0, displayMax = 1000) =>
+      ({ kind: 'float' as const, displayMin, displayMax, step: 1, scale: 1, typecode });
+    const cases: Array<[string, number, number]> = [
+      ['0x430 (delay "300 ms") -> 0', devicePrintDecimals(row(0x430)), 0],
+      ['0x431 (reverb delay "12.5 ms"; a step of 1 must not make it 0) -> 1', devicePrintDecimals(row(0x431)), 1],
+      ['0x562 -> 2', devicePrintDecimals(row(0x562)), 2],
+      ['0x43 (FM3 input trim "1.000") -> 3', devicePrintDecimals(row(0x43, 0.1, 10)), 3],
+      ['nibble 4 caps at 3', devicePrintDecimals(row(0x434)), 3],
+      ['0x52 knob (window remapped to 0..10) keeps 2', devicePrintDecimals(row(0x52)), 2],
+      ['0x152 knob keeps 2 even with a fine step',
+        devicePrintDecimals({ kind: 'float', displayMin: 0, displayMax: 1000, step: 0.001, scale: 1, typecode: 0x152 }), 2],
+      ['no typecode keeps 2', devicePrintDecimals(row(undefined)), 2],
+      ['nibble 0 on a 0..1 window (2 readings) keeps 2', devicePrintDecimals(row(0x570, 0, 1)), 2],
+      ['nibble 1 on a 0..1 window (10 steps) -> 1', devicePrintDecimals(row(0x571, 0, 1)), 1],
+      ['0x570 mix stepping 0.1 % (II chorus.mix prints "25.2 %") -> 1',
+        devicePrintDecimals({ kind: 'float', displayMin: 0, displayMax: 100, step: 0.001, scale: 100, typecode: 0x570 }), 1],
+      ['a coarser step never lowers the nibble (0x431 stepping 1) -> 1',
+        devicePrintDecimals({ kind: 'float', displayMin: 0, displayMax: 1000, step: 1, scale: 1, typecode: 0x431 }), 1],
+      ['enum row keeps 2', devicePrintDecimals({ kind: 'enum', displayMin: 0, displayMax: 3, step: 1, scale: 1, typecode: 0x10 }), 2],
+    ];
+    for (const [label, got, want] of cases) check(`devicePrintDecimals ${label}`, got === want, `got ${got}`);
+    for (const d of MODERN_FRACTAL_DESCRIPTORS) {
+      if (d.id === 'vp4') continue;
+      // Real params at each precision: the most decimals any read shows.
+      const maxDec = (block: string, name: string): number | undefined => {
+        const s = d.blocks[block]?.params[name];
+        if (!s) return undefined;
+        let m = 0;
+        for (let w = 0; w <= 65534; w += 257) {
+          const v = s.decode(w);
+          if (typeof v === 'number') m = Math.max(m, (String(v).split('.')[1] ?? '').length);
+        }
+        return m;
+      };
+      for (const [block, name, want, why] of [
+        ['amp', 'trim', 3, 'FM3 panel "1.000", typecode 0x43'],
+        ['reverb', 'mix', 1, 'typecode 0x571'],
+        ['delay', 'time', 0, 'FM3 panel "300 ms", typecode 0x430'],
+        ['chorus', 'mix', 1, 'typecode 0x570, step 0.1 %'],
+      ] as const) {
+        const got = maxDec(block, name);
+        check(`${d.id}: ${block}.${name} reads ${want} decimals (${why})`, got === want, `got ${got}`);
+      }
+      // A read must survive a write and re-read at its own precision, and the
+      // decode endpoints must sit on the advertised bounds.
+      let bad = 0, n = 0; const ex: string[] = [];
+      for (const [slug, b] of Object.entries(d.blocks)) for (const [name, s] of Object.entries(b.params)) {
+        if (s.wire_kind !== 'continuous' || s.display_min === undefined || s.enum_values) continue;
+        if (SIGNED_RAW_SEMITONE_PARAMS.has((s as { parameter_name?: string }).parameter_name ?? '')) continue;
+        // pass-through meters and spares refuse writes and carry no calibration
+        try { s.encode(s.display_min); } catch { continue; }
+        for (const w of [0, 65534]) {
+          const v = (() => { try { return s.decode(w); } catch { return undefined; } })();
+          if (typeof v === 'number' && v !== (w === 0 ? s.display_min : s.display_max)) { bad++; if (ex.length < 3) ex.push(`${slug}.${name} decode(${w}) ${v}`); }
+        }
+        for (let w = 0; w <= 65534; w += 997) {
+          let v: unknown; try { v = s.decode(w); } catch { continue; }
+          if (typeof v !== 'number') continue;
+          let wire: number; try { wire = Number(s.encode(v)); } catch { continue; }
+          n++;
+          const back = s.decode(wire);
+          if (back !== v) { bad++; if (ex.length < 3) ex.push(`${slug}.${name} ${v} -> ${back}`); }
+        }
+      }
+      check(`${d.id}: every continuous read survives a write + re-read, and decodes its bounds exactly (${n} reads)`, bad === 0, ex.join('; '));
     }
   }
 

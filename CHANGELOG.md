@@ -39,6 +39,11 @@ hardware.** Untested on the III and FM9.
   about 200 params per device (PEQ frequencies among them) now land where the
   panel puts them. On the III, 20 knobs that stated another window now read
   0..10, and the wah Q recipes encode.
+- **Values read at the precision the panel prints**, instead of always two
+  decimals: delay times as whole milliseconds, mixes as `18.4`, input trim
+  as `1.000`. The decimals come from the editor typecode, which matches what
+  the Axe-Fx II's own panel prints on 398 of 413 params. Changes 615 to 724
+  params per device.
 - **FM3 `save_preset` refuses a location other than the loaded one** before
   sending anything. The FM3 overwrote the loaded preset instead.
 - **`get_param` warns when the block is not placed**, since the value is then

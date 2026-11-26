@@ -189,11 +189,6 @@ function wireGrid(wmax: number, n = 33): number[] {
   return out;
 }
 
-const round2 = (v: number): number => {
-  const r = Math.round(v * 100) / 100;
-  return Object.is(r, -0) ? 0 : r;
-};
-
 // ════════════════════════════════════════════════════════════════════
 // AM4 (fractal-midi/am4) — normalized Q read-register space
 // ════════════════════════════════════════════════════════════════════
@@ -492,15 +487,17 @@ for (const [device, descriptor] of [
         if (bad.length > 0) endpointBad.push(`${key} (signed-raw semitone: ${bad.join('; ')})`);
         continue;
       }
-      // GATE A: calibrated closures must decode the wire endpoints onto the
-      // schema's advertised display bounds (panel-rounded).
+      // GATE A: calibrated closures must decode the wire endpoints EXACTLY onto
+      // the schema's advertised display bounds. The catalog rounds both to the
+      // param's print precision (2 decimals by default, 3 on a 0x43 row such as
+      // multitap_delay.mstrfreq 0.316..3.162), so no rounding happens here.
       const dMin = s.decode(0);
       const dMax = s.decode(65534);
       if (
         s.display_min === undefined ||
         s.display_max === undefined ||
-        dMin !== round2(s.display_min) ||
-        dMax !== round2(s.display_max)
+        dMin !== s.display_min ||
+        dMax !== s.display_max
       ) {
         endpointBad.push(`${key} (decode(0)=${dMin} vs min=${s.display_min}; decode(65534)=${dMax} vs max=${s.display_max})`);
       }
