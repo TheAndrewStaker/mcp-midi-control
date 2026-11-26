@@ -715,16 +715,14 @@ console.log('\n[encodability] every recipe value encodes on every device it clai
 // III/FM9 wah Q range (settles 20..200 vs 2.0..20.0), then either a recipe
 // value map or a scale fix in the ranges generator. Do NOT guess a x10
 // conversion.
+// 0.10.0: the III wah.q rows came OFF. WAH_Q carries editor typecode 0x52 on
+// III/FM3/FM9, the class community PR #24 decoded on FM3 fw 12 hardware as a
+// 0..10 panel knob whatever the stated window (20..200 is an exact decade).
+// That matches the AM4's own screenshot-verified wah resonance (knob_0_10,
+// 4.44 at wire 0.444), the domain these recipes' 3..7 were authored in.
 const ENCODABILITY_DEBT = new Set<string>([
   'wah/wah_cocked_low/axe-fx-ii:wah.control',
   'wah/wah_cocked_high/axe-fx-ii:wah.control',
-  'wah/wah_cocked_low/axe-fx-iii:wah.q',
-  'wah/wah_cocked_mid/axe-fx-iii:wah.q',
-  'wah/wah_cocked_high/axe-fx-iii:wah.q',
-  'auto_wah/auto_wah_funk/axe-fx-iii:wah.q',
-  'auto_wah/auto_wah_cantrell/axe-fx-iii:wah.q',
-  'auto_wah/auto_wah_hendrix/axe-fx-iii:wah.q',
-  'auto_wah/auto_wah_subtle/axe-fx-iii:wah.q',
 ]);
 const debtSeen = new Set<string>();
 
@@ -1044,16 +1042,12 @@ console.log('\n[block_stack] type-gate (no knob suppressed by its own slot type)
 const TYPE_GATE_DEBT = new Set<string>([
   'eighties_clean_shimmer/am4:amp.mid',
   'eighties_clean_shimmer/am4:amp.master',
-  'eighties_clean_shimmer/am4:chorus.rate',
-  'eighties_clean_shimmer/am4:chorus.depth',
   'texas_blues_crunch/am4:amp.mid',
   'texas_blues_crunch/am4:amp.master',
   'glassy_clean/am4:amp.mid',
   'glassy_clean/am4:amp.master',
   'gilmour_phaser_clean/am4:phaser.rate',
   'gilmour_phaser_clean/am4:phaser.depth',
-  'progressive_clean/am4:chorus.rate',
-  'progressive_clean/am4:chorus.depth',
   'classic_rock_plexi/am4:amp.master',
   'modern_metal_recto/am4:filter.q',
   'modern_metal_recto/am4:filter.gain',

@@ -6,7 +6,7 @@
 // class. Concretely, the bug this gate forecloses is a device whose
 // reader silently STOPS declaring a field its sibling device declares
 // (e.g. AM4 omitting `active_scene`, per-slot `bypassed`, `_meta`, or
-// `ReadResult.raw_response` that the Axe-Fx II response includes), so an
+// `ReadResult.device_label` that the Axe-Fx II response includes), so an
 // agent that learned the shape from one device breaks when pointed at the
 // other.
 //
@@ -139,7 +139,7 @@ const PRESET_SNAPSHOT_META_CONTRACT: ShapeContract = {
 // ReadResult (get_param / get_params element) contract.
 const READ_RESULT_CONTRACT: ShapeContract = {
   required: ['block', 'name', 'wire_value', 'display_value', 'unit'],
-  optional: ['raw_response'],
+  optional: ['device_label'],
 };
 
 // Per-device EXPLICIT allowlist of intentionally-omitted OPTIONAL fields,
@@ -186,14 +186,19 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       // channels, so there is no "channel state omitted" nudge to emit.
       // The hint was the omission signal; with nothing omitted it is
       // correctly absent. II still emits it (its default omits inactive Y).
-      channel_state_hint: 'AM4 get_preset now returns all four channels (BUG-1 fix), so the "channel state omitted" nudge is never applicable.',
+      channel_state_hint: 'AM4 get_preset reports channel_state_omitted instead; its tool description already names include_channel_state (0.10.0 active-channel default).',
       // BK-081 (2026-07-09): the atomic whole-preset-image read path is
       // Axe-Fx-II-specific (the II's 0x77/0x78/0x79 preset-image dump);
       // AM4 has its own atomic read shape and does not emit this field.
       read_path: 'BK-081 atomic-image read-path field is Axe-Fx-II-specific; AM4 does not emit it.',
       image_read_fallback_reason: 'BK-081 atomic-image read-path field is Axe-Fx-II-specific; AM4 does not emit it.',
     },
-    readResult: {},
+    readResult: {
+      // 0.10.0: raw_response (the raw frame) was replaced by device_label. The
+      // AM4 read response is decoded to a value, not a display string, so
+      // there is no device label to report.
+      device_label: 'The AM4 read response decodes to a value with no device-rendered label string; display_value is the decoded value.',
+    },
   },
   'axe-fx-ii': {
     presetSnapshot: {
@@ -270,7 +275,7 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       // The gen-3 reader projects a value out of the bulk-read burst and does
       // not attach the raw device-response frame the AM4 / Axe-Fx II readers
       // include. The wire value is already surfaced as `wire_value`.
-      raw_response: 'Gen-3 projectParam reports wire_value out of the bulk-read burst without attaching the raw device frame; the wire value is surfaced via wire_value.',
+      device_label: 'Gen-3 projectParam reports values out of the bulk-read burst, which carries no device-rendered label string.',
     },
   },
   hydrasynth: {

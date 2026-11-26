@@ -195,10 +195,12 @@ const ORDINAL_OFFSET: Readonly<Record<string, OrdinalOffsetEntry>> = {
  * used by the golden).
  */
 const AM4_SHARED: Record<string, CalibrationEntry> = {
-  'amp.bright_cap': { displayMin: 10, displayMax: 10000, provenance: 'am4-shared' },
+  // bright_cap / input_trim are log10 on the II: the device's own label reads
+  // wire 14682 as "47.0 pF" (10*1000^0.224) and 33215 as "1.032" (2026-11-26).
+  'amp.bright_cap': { displayMin: 10, displayMax: 10000, displayScale: 'log10', unit: 'pf', provenance: 'hardware-swept' },
   'amp.definition': { displayMin: -10, displayMax: 10, provenance: 'am4-shared' },
   'amp.dynimp': { displayMin: 0, displayMax: 10, provenance: 'am4-shared' },
-  'amp.input_trim': { displayMin: 0.1, displayMax: 10, provenance: 'am4-shared' },
+  'amp.input_trim': { displayMin: 0.1, displayMax: 10, displayScale: 'log10', provenance: 'hardware-swept' },
   'amp.overdrive': { displayMin: 0, displayMax: 10, provenance: 'am4-shared' },
   'amp.tremdepth': { displayMin: 0, displayMax: 100, provenance: 'am4-shared' },
   // amp.tremfreq: AM4 reports unit='db' min=0.2 max=20 — that's an AM4
@@ -338,7 +340,7 @@ const EDITOR_OBSERVED: Record<string, CalibrationEntry> = {
   // it as Hz with a log scale similar to chorus.rate. Use the same
   // range AM4 reports (0.2..20) but tagged log10 since tremolo rate
   // is a perceptual frequency knob.
-  'amp.tremfreq': { displayMin: 0.2, displayMax: 20, displayScale: 'log10', provenance: 'editor-observed' },
+  'amp.tremfreq': { displayMin: 0.2, displayMax: 20, displayScale: 'log10', unit: 'hz', provenance: 'hardware-swept' },
   // chorus.drive: AM4 0.5..500 knob_0_10 is the AM4's particular wire
   // mapping. The Axe-Fx II's chorus drive knob displays as 0..10 in
   // AxeEdit, with internal scaling absorbed into the wire mapping.

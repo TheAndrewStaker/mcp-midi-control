@@ -115,13 +115,22 @@ export function channelStatusLine(block: string, justSwitched: boolean): string 
  *
  * Throws on validation errors (unknown block without a channel register,
  * out-of-range index). Returns `{ switched: boolean }` — switched=false
- * means the cache already showed the requested channel, so no wire write
- * was issued.
+ * means the write was skipped because `alreadyOn` (a channel THIS batch
+ * already selected and saw acked) matched the target.
+ *
+ * The session-wide `lastKnownChannel` cache is deliberately NOT consulted
+ * (2026-11-25 contract review M10): a footswitch, the front panel or
+ * AM4-Edit can move a block's channel without the server seeing it, so a
+ * stale cache entry silently sent the param write to the wrong channel.
+ * Re-selecting the channel the block is already on is harmless, so an
+ * explicit `channel` always goes out unless the caller proves, within its
+ * own batch, that it just landed that exact select.
  */
 export async function switchBlockChannel(
     conn: MidiConnection,
     block: string,
     channel: string | number,
+    alreadyOn?: number,
 ): Promise<{ switched: boolean }> {
     if (!CHANNEL_BLOCKS.has(block)) {
         throw new Error(
@@ -129,7 +138,7 @@ export async function switchBlockChannel(
         );
     }
     const targetIndex = resolveChannel(channel);
-    if (lastKnownChannel[block] === targetIndex) {
+    if (alreadyOn === targetIndex) {
         return { switched: false };
     }
     const key = `${block}.channel` as ParamKey;

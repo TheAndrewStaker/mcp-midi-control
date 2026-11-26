@@ -236,7 +236,12 @@ export function findBlockBySlug(slug: string): AxeFxIIBlock | undefined {
 // Accepts integer or all-digits string. No letter codes (that's the
 // AM4 A01..Z04 encoding).
 
-export function parseAxeFxIILocation(location: string | number, deviceLabel = 'Fractal Axe-Fx II XL+'): number {
+export function parseAxeFxIILocation(
+  location: string | number,
+  deviceLabel = 'Fractal Axe-Fx II XL+',
+  /** The model's physical preset count (XL+ 768, AX8 512); bounds the slot when given. */
+  presetCount?: number,
+): number {
   let n: number;
   if (typeof location === 'number') {
     n = location;
@@ -246,7 +251,7 @@ export function parseAxeFxIILocation(location: string | number, deviceLabel = 'F
       throw new DispatchError(
         'bad_location',
         deviceLabel,
-        `Slot '${location}' is not valid on ${deviceLabel}; expected a 1-indexed display slot (1..16384), not a bank/letter code.`,
+        `Slot '${location}' is not valid on ${deviceLabel}; expected a 1-indexed display slot (1..${presetCount ?? 16384}), not a bank/letter code.`,
         { retry_action: 'Pass an integer or string-of-digits slot number (e.g. 700 for display slot 700).' },
       );
     }
@@ -257,6 +262,13 @@ export function parseAxeFxIILocation(location: string | number, deviceLabel = 'F
       'bad_location',
       deviceLabel,
       `Slot ${n} is out of range on ${deviceLabel} (valid: 1..16384, 1-indexed display slot matching the device front panel; the wire's 14-bit ceiling, see the device's own preset-count note for its PHYSICAL capacity).`,
+    );
+  }
+  if (presetCount !== undefined && n > presetCount) {
+    throw new DispatchError(
+      'bad_location',
+      deviceLabel,
+      `Slot ${n} is out of range on ${deviceLabel} (it has ${presetCount} presets: valid 1..${presetCount}, as shown on the front panel).`,
     );
   }
   return n - 1;

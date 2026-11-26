@@ -303,6 +303,37 @@ export interface DeviceParamRange {
   readonly enumCount?: number;
   /** Display scale of the cache row (1 = display units equal the stored value). */
   readonly scale?: number;
+  /** The editor's per-row type bitfield; its low byte carries the taper (see deviceFloatView). */
+  readonly typecode?: number;
+}
+
+/**
+ * The display window and taper a float cache row implies, from its editor
+ * typecode (rule from community PR #24, FM3 fw 12 hardware):
+ *   - low byte 0x52: a 0..10 knob, linear, whatever window the row states
+ *     (every 0x52 row spans exact decades, e.g. 0.5..500; FM3 panel text
+ *     matched 0..10 on 8 of 8 such params);
+ *   - class 0x4X: log10 over the row's window (cross-checked against the FM3
+ *     catalog flags 37/37, FM9 catalog vs cache 24/24, the published III word
+ *     laws 39/39, and 354 of 364 FM3 panel readings). The 0xD0 class matches a
+ *     looser bit-6 test but has no evidence, so it stays as the catalog says.
+ * `log10` here only ADDS a taper: on every gen-3 cache no param the catalog
+ * already tags log10 sits outside 0x4X / 0x52, so nothing evidenced as log10
+ * becomes linear. A log10 window needs a positive minimum, else it is skipped.
+ */
+export function deviceFloatView(deviceRange: DeviceParamRange): {
+  displayMin: number;
+  displayMax: number;
+  forceScale?: 'linear' | 'log10';
+} {
+  const tc = deviceRange.typecode;
+  if (tc !== undefined && (tc & 0xff) === 0x52) return { displayMin: 0, displayMax: 10, forceScale: 'linear' };
+  const displayMin = roundDisplay(deviceRange.displayMin);
+  const displayMax = roundDisplay(deviceRange.displayMax);
+  if (tc !== undefined && (tc & 0xf0) === 0x40 && displayMin > 0 && displayMax > displayMin) {
+    return { displayMin, displayMax, forceScale: 'log10' };
+  }
+  return { displayMin, displayMax };
 }
 
 /** Device-true ranges keyed family → paramId → range (e.g. `FM9_RANGES`). */
@@ -389,9 +420,9 @@ function resolveCalibration(
   // the endpoint round-trip gate against.
   let displayMin = param.displayMin;
   let displayMax = param.displayMax;
+  let forceScale: 'linear' | 'log10' | undefined;
   if (deviceRange !== undefined && deviceRange.kind === 'float') {
-    displayMin = roundDisplay(deviceRange.displayMin);
-    displayMax = roundDisplay(deviceRange.displayMax);
+    ({ displayMin, displayMax, forceScale } = deviceFloatView(deviceRange));
   } else {
     // Catalog-inferred bounds get the SAME precision rounding as cache rows:
     // the mined tables carry float32 artifacts (III/FM3 DISTORT_TREMFREQ
@@ -413,8 +444,9 @@ function resolveCalibration(
   // Taper: the catalog's own scaling tag, plus the BK-096 Hz-cut log10
   // reclassification (evidence-backed by the FM3 REVERB_LOWCUT field point +
   // the II hardware-confirmed low/high-cut precedent; see HZ_CUT_LOG10_PARAMS).
-  const displayScale: 'linear' | 'log10' =
-    scaling === 'log10' || HZ_CUT_LOG10_PARAMS.has(param.name) ? 'log10' : 'linear';
+  // The device's typecode (deviceFloatView) wins where it says something.
+  const displayScale: 'linear' | 'log10' = forceScale
+    ?? (scaling === 'log10' || HZ_CUT_LOG10_PARAMS.has(param.name) ? 'log10' : 'linear');
   if (displayScale === 'log10' && (displayMin <= 0 || displayMax <= 0)) return undefined;
   return { displayMin, displayMax, displayScale };
 }
@@ -645,8 +677,9 @@ function buildParamSchema(
   // range (the cache float row is exactly what the oracle contradicted).
   const routedDiscrete = enumValues !== undefined || deviceEnumNoNames || roundtripDiscrete;
   const useCacheFloatBounds = deviceRange?.kind === 'float' && !routedDiscrete;
-  const displayMin = useCacheFloatBounds ? roundDisplay(deviceRange!.displayMin) : param.displayMin;
-  const displayMax = useCacheFloatBounds ? roundDisplay(deviceRange!.displayMax) : param.displayMax;
+  const cacheView = useCacheFloatBounds ? deviceFloatView(deviceRange!) : undefined;
+  const displayMin = cacheView ? cacheView.displayMin : param.displayMin;
+  const displayMax = cacheView ? cacheView.displayMax : param.displayMax;
 
   let encode: ParamSchema['encode'];
   let decode: ParamSchema['decode'];

@@ -9,6 +9,7 @@
  *   npx tsx scripts/agent-regression/index.ts --device=am4          # one device
  *   npx tsx scripts/agent-regression/index.ts --case=am4-h1-...     # single case
  *   npx tsx scripts/agent-regression/index.ts --model=opus          # override model
+ *   npx tsx scripts/agent-regression/index.ts --max-retries=0       # no flake retry (cheaper)
  *   npx tsx scripts/agent-regression/index.ts --verbose             # echo events
  *   npx tsx scripts/agent-regression/index.ts --real-hardware       # USB transport
  *
@@ -91,6 +92,8 @@ interface CliArgs {
   model?: string;
   verbose: boolean;
   realHardware: boolean;
+  /** Retries after a failed attempt (runner default 1). 0 halves the cost of a failing case. */
+  maxRetries?: number;
 }
 
 function parseArgs(argv: readonly string[]): CliArgs {
@@ -101,6 +104,7 @@ function parseArgs(argv: readonly string[]): CliArgs {
     else if (raw.startsWith('--device=')) out.device = raw.slice('--device='.length) as Device;
     else if (raw.startsWith('--case=')) out.caseId = raw.slice('--case='.length);
     else if (raw.startsWith('--model=')) out.model = raw.slice('--model='.length);
+    else if (raw.startsWith('--max-retries=')) out.maxRetries = Number(raw.slice('--max-retries='.length));
   }
   return out;
 }
@@ -264,6 +268,10 @@ async function main(): Promise<void> {
     // module never activates, the fixture has no effect, and the case's
     // pre-conditions ("Z01 carries 'My Clean Build'", "scene read returns
     // 0x7fff") cannot hold. Skip cleanly rather than false-fail.
+    if (args.realHardware && c.mockOnly !== undefined) {
+      skipped.push({ case: c, reason: `mockOnly: ${c.mockOnly}` });
+      continue;
+    }
     if (args.realHardware && c.mockFixture !== undefined) {
       skipped.push({ case: c, reason: `mockFixture requires mock transport; skip in --real-hardware` });
       continue;
@@ -315,7 +323,7 @@ async function main(): Promise<void> {
 
   for (const testCase of cases) {
     if (completed > 0) await sleep(INTER_CASE_MS);
-    const result = await runCase({ case: testCase, model: args.model, verbose: args.verbose });
+    const result = await runCase({ case: testCase, model: args.model, verbose: args.verbose, max_retries: args.maxRetries });
     completed += 1;
     const verdict = result.environmental
       ? '⊘ ENV (OS spawn refusal — not run)'
