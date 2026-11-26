@@ -60,6 +60,28 @@ for all four). "USA IIC+" and similar amp names resolve. `get_param` echoes the
 channel it read. A channel that only an unlisted scene uses no longer warns as
 inaudible.
 
+**Axe-Fx II: values read and set the way the front panel shows them,
+hardware-confirmed on an XL+.** The II prints its own display text in every
+parameter read, so the server read every block of all 767 stored presets
+(read-only) and probed the params the presets never varied on the working
+buffer (written, read, restored, nothing stored): 10,631 distinct readings of
+916 params. 508 params were recalibrated to match them: range, log or linear
+taper, unit, and how the device prints the number (decimals or significant
+figures, rounded or truncated). Words the device shows are returned as words
+(`INFINITE` at the top of the compressor ratio, `OFF`, `LFO1 SYNC`) and accepted
+by `set_param`. Whole-number params such as tap count (1..40, the device's own
+limits) refuse a value between steps instead of rounding it. 40 selectors
+gained their names: tempo divisions, resonator modes and chords, scale notes,
+and the cab list (`FACTORY 1`..`189`, `USER 1`..`1024`, `SCRATCHPAD1`). Against
+those readings, scored exactly (our value must be the number the panel
+shows), wrong values drop from 2,396 to 129, wrong `set_param` round-trips
+from 1,333 to 35, wrong selector names from 401 to 16, wrong units from 124
+params to 1, and raw unconverted values from 1,968 to 417. 548 params got
+better. The misses left are one printed step on 21 params, where the device's
+own arithmetic differs from any formula in the fifth digit. A preflight gate holds every recalibrated param
+to the device's readings. The AX8 shares this calibration, measured on the XL+
+only.
+
 **AM4 firmware 2.01 / 2.02 support.** Read from the AM4-Edit 1.00.09 editor
 cache, symbol table and layouts. Every existing parameter id is unchanged.
 - New amp types: Deluxe Tweed Normal, PVH 6160 Block Clean, Brit JVM Crunch.

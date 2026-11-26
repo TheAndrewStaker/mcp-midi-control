@@ -35,6 +35,7 @@ on the same codec; see [ax8.md](ax8.md).
 | `apply_preset`, `get_preset` | confirmed | Same |
 | `apply_preset` diff-based placement | confirmed (2026-07-18) | On this device `apply_preset` applies as a DIFF against what the grid already holds: a correctly-placed block is left untouched at the wire, and hand-tuned params of unchanged blocks survive the re-apply (unlisted params keep the device's current value; only listed params change). Blocks that changed type, moved, or were removed are still placed, replaced, or cleared as specified. Hardware-confirmed 2026-07-18 on the XL+: a hand-tuned amp param survived a mixed one-call re-apply (unchanged, replaced, and removed blocks together) exactly, with the baseline restored byte-identical afterwards |
 | `export_preset` / `import_preset` | confirmed | Same |
+| Display values (ranges, tapers, units, decimals, selector names) | confirmed (2026-11-26) | Fitted to the device's own display text, which the II returns in every read: 10,631 readings of 916 params on an XL+ (Ares 2.00), from a read-only sweep of all stored presets plus working-buffer probes restored afterwards. `npm run verify-ii-device-labels` holds every recalibrated param to those readings. 181 params stay raw-wire because no reading moved them |
 
 Support tier: `verified`. This mirrors `capabilities.support_tier` on the
 descriptor at `packages/fractal-gen2/src/configs/xl-plus.ts`, and preflight

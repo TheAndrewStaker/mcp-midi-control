@@ -720,10 +720,10 @@ console.log('\n[encodability] every recipe value encodes on every device it clai
 // 0..10 panel knob whatever the stated window (20..200 is an exact decade).
 // That matches the AM4's own screenshot-verified wah resonance (knob_0_10,
 // 4.44 at wire 0.444), the domain these recipes' 3..7 were authored in.
-const ENCODABILITY_DEBT = new Set<string>([
-  'wah/wah_cocked_low/axe-fx-ii:wah.control',
-  'wah/wah_cocked_high/axe-fx-ii:wah.control',
-]);
+// 2026-11-26: the II wah.control rows came OFF. The II's own display labels
+// (deviceLabelCalibration.generated.ts) read it as a 0..10 knob, the domain
+// these recipes' 2.5 / 7.5 were authored in.
+const ENCODABILITY_DEBT = new Set<string>([]);
 const debtSeen = new Set<string>();
 
 for (const entry of entries) {

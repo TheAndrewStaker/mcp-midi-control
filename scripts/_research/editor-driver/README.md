@@ -27,10 +27,25 @@ python editor.py shot out.png                               # picture, no focus 
 - **Focus.** UI Automation READS never take focus. Every ACTION (Invoke,
   Toggle, Select: pressing a tab, selecting a block) brings a JUCE editor to
   the front, because JUCE grabs keyboard focus. Posted mouse messages
-  (PostMessage) do not take focus but AM4-Edit ignores them. So navigation
-  interrupts the owner's typing. Options: run while the owner is away; or put
-  the editor on a hidden Win32 desktop (`bench.py`, where only that desktop's
-  windows can take focus) with the driver running on the same desktop.
+  (PostMessage) do not take focus. AM4-Edit ignores them; **Axe-Edit accepts
+  them** (`postclick.py <title> <x> <y>`, client coordinates via ScreenToClient)
+  as long as the window is not minimized and the coordinates were read from the
+  restored window (a minimized window reports stale rects, and UIA skips its
+  offscreen controls). So Axe-Edit can be driven with no focus change at all:
+  select a block through UIA (that one action may raise it), switch pages with
+  posted clicks, read through UIA. For AM4-Edit, run while the owner is away or
+  put the editor on a hidden Win32 desktop (`bench.py`).
+- **Pick the window by title.** JUCE editors own drop-shadow windows, and
+  `Process.MainWindowHandle` can be one of them (Axe-Edit), which yields an
+  empty tree. `uia.ps1` uses FindWindow on the exact title first.
+- **Axe-Edit layout.** Each knob is a `Slider` named `Label: value[, Modifier
+  ...]` with no position; page tabs are unnamed-pattern `Custom` elements about
+  111x36 left of the page; the grid is `RadioButton`s named `Grid row r column
+  c: Amp 1A, Active`. `audit-ii.ts dump` walks every block and page.
+- **The II needs no editor to check a decode.** Its fn 0x02 GET reply carries
+  the device's own display text, identical to what Axe-Edit shows (checked on
+  all 8 Amp pages). `scripts/_research/ii-label-sweep.ts` reads that text for
+  every param of every stored preset; `ii-label-score.ts` scores the decode.
 - **Never press Bypass.** The block's Bypass switch is the same size as a tab; pressing it sends a bypass request (it caused the 2026-11-26 stall). `uia.ps1` skips it from `tabs` and refuses `press Bypass`; `read` reports it as `bypassed`.
 - **Dropdown lists** open as an overlay UI Automation cannot see. Set the
   value over MIDI (MCP tools) and read the result instead.

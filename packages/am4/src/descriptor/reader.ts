@@ -167,7 +167,7 @@ function decodeChannelSelector(
  *
  * Wire-encoding rule cited in the `[[am4-fn1f-atomic-read]]` primitive entry.
  */
-function decodeChunkValue(param: Param, wire: number): number | string {
+export function decodeChunkValue(param: Param, wire: number): number | string {
   if (param.unit === 'enum') {
     const enumValues = param.enumValues as Record<number, string> | undefined;
     return enumValues?.[wire] ?? wire;
