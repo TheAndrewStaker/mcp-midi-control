@@ -37,7 +37,7 @@ import {
   normalizeLabel,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import { type Param as AxeFxIIIParam } from 'fractal-midi/gen3/axe-fx-iii';
-import { displayToWire, wireToDisplay } from 'fractal-midi/shared';
+import { displayToWire, wireToDisplay, roundDisplay } from 'fractal-midi/shared';
 
 export type { AxeFxIIIBlock, AxeFxIIIParam };
 
@@ -449,17 +449,6 @@ function resolveCalibration(
     ?? (scaling === 'log10' || HZ_CUT_LOG10_PARAMS.has(param.name) ? 'log10' : 'linear');
   if (displayScale === 'log10' && (displayMin <= 0 || displayMax <= 0)) return undefined;
   return { displayMin, displayMax, displayScale };
-}
-
-/**
- * Round a decoded display value to the panel's natural resolution, stripping
- * the float noise the wire→display inverse leaves behind (7.0000305 → 7).
- * Mirrors the Axe-Fx II decode boundary; two decimals preserves every
- * observed panel resolution.
- */
-function roundDisplay(value: number): number {
-  const rounded = Math.round(value * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 function makeCalibratedEncode(

@@ -20,6 +20,19 @@ export interface DisplayPrintRule {
   readonly rounding?: 'truncate';
 }
 
+/**
+ * Round a decoded display value to `decimals` places, nearest, never -0. Strips
+ * the float noise a wire->display inverse leaves behind (7.0000305 -> 7). The
+ * one rounding every Fractal decode boundary uses when it has no measured
+ * print rule: gen-3 and the II fallback at 2 places, the AM4 at its per-unit
+ * precision.
+ */
+export function roundDisplay(value: number, decimals = 2): number {
+  const factor = 10 ** decimals;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
 /** The printed step at `value` under `rule` (0.1 for "103.6", 1 for "1920"). */
 export function displayPrintStep(value: number, rule: DisplayPrintRule): number {
   let dec = rule.decimals;

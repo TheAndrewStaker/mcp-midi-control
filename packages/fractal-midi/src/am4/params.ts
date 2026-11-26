@@ -11,6 +11,7 @@
 
 import type { ParamId } from './setParam.js';
 import { CACHE_PARAMS } from './cacheParams.js';
+import { roundDisplay } from '../shared/displayPrint.js';
 import { AMP_GHOST_PARAMS } from './cacheOracleParams.generated.js';
 import {
   AMP_TYPES,
@@ -385,10 +386,7 @@ function readDecimals(param: Param, value: number): number {
  */
 export function roundDisplayValue(param: Param, value: number | string): number | string {
   if (typeof value !== 'number' || param.unit === 'enum') return value;
-  const decimals = readDecimals(param, value);
-  const factor = 10 ** decimals;
-  const rounded = Math.round(value * factor) / factor;
-  return Object.is(rounded, -0) ? 0 : rounded;
+  return roundDisplay(value, readDecimals(param, value));
 }
 
 /**

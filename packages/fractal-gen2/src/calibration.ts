@@ -84,7 +84,7 @@ import {
   type AxeFxIIParam,
   type DeviceLabelCalibration,
 } from 'fractal-midi/gen2/axe-fx-ii';
-import { printDisplayValue, displayWriteTarget } from 'fractal-midi/shared';
+import { printDisplayValue, displayWriteTarget, roundDisplay } from 'fractal-midi/shared';
 
 export type CalibrationProvenance =
   | 'am4-shared'
@@ -991,11 +991,6 @@ function measuredKind(block: string, name: string, param: AxeFxIIParam, m: Devic
       return Object.is(v, -0) ? 0 : v;
     },
   };
-}
-
-function roundDisplay(value: number): number {
-  const rounded = Math.round(value * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 function resolveEnumWire(param: AxeFxIIParam, value: number | string): number {
