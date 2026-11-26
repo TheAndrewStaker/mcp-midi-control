@@ -21,7 +21,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 import { DEVICE_LABEL_CALIBRATION, DEVICE_LABEL_ENUMS } from 'fractal-midi/gen2/axe-fx-ii';
 
-import { samplesFromJsonl, scoreLabels, type LabelSample, type LabelScore } from './_lib/ii-label-score.js';
+import { AXEFX2_DESCRIPTOR } from '@mcp-midi-control/fractal-gen2/descriptor.js';
+
+import { samplesFromJsonl, scoreLabels, kindFromDescriptor, type LabelSample, type LabelScore } from './_lib/ii-label-score.js';
 
 const FIXTURE = 'scripts/fixtures/ii-device-labels.json';
 
@@ -87,6 +89,19 @@ for (const key of [...Object.keys(DEVICE_LABEL_CALIBRATION), ...Object.keys(DEVI
   if (st.n - st.ok > allowed.value) fail(`${key}: ${st.n - st.ok}/${st.n} fixture labels not reproduced: ${st.bad.slice(0, 3).join('; ')}`);
   if (st.writeBad > allowed.write) fail(`${key}: ${st.writeBad} label readings do not survive encode -> decode`);
   if (!st.unitOk) fail(`${key}: unit ${st.unit} but the device prints "${st.labelUnit}"`);
+}
+
+// The tool surface (descriptor schemas: what get_param / set_param run) must
+// score exactly as the calibration resolver does, param by param; otherwise
+// this gate is checking a path the tools do not take.
+{
+  const surface = scoreLabels(samples, kindFromDescriptor(AXEFX2_DESCRIPTOR, new Set(['resonator.freq', 'resonator.freq1', 'resonator.freq2', 'resonator.freq3', 'resonator.freq4'])));
+  for (const [key, st] of score.perKey) {
+    const t = surface.perKey.get(key)!;
+    if (st.ok !== t.ok || st.writeBad !== t.writeBad || st.unitOk !== t.unitOk) {
+      fail(`${key}: the descriptor schema scores ${t.ok}/${t.n} (write misses ${t.writeBad}) but the calibration resolver ${st.ok}/${st.n} (${st.writeBad})`);
+    }
+  }
 }
 
 const totals = { valueBad: score.valueBad, writeBad: score.writeBad, enumBad: score.enumBad, unitMismatch: score.unitMismatch, opaque: score.opaque };

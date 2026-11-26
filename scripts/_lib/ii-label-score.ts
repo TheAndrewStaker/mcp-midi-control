@@ -19,9 +19,56 @@
  *
  * Used by scripts/_research/ii-label-score.ts (report) and
  * scripts/verify-ii-device-labels.ts (preflight gate).
+ *
+ * Any device: pass `kindFromDescriptor(descriptor)` as the lookup to score a
+ * descriptor's tool-surface conversions (ParamSchema decode / encode) against
+ * that device's own display text (a gen-1 GET label, a gen-3 panel read, an
+ * editor read-back). The default lookup is the Axe-Fx II resolver.
  */
 import { resolveParamKind } from '@mcp-midi-control/core/protocol-generic/paramKind.js';
+import type { DeviceDescriptor } from '@mcp-midi-control/core/protocol-generic/types.js';
 import '@mcp-midi-control/fractal-gen2/descriptor.js';
+
+/** What the scorer needs to know about one param. */
+export interface ScoredKind {
+  unit: string;
+  source: string;
+  decodeWire?: (wire: number) => number | string;
+  encodeDisplay?: (value: number) => number;
+  /** the device prints this physical quantity with no unit word */
+  bareUnit?: boolean;
+}
+export type KindLookup = (key: string) => ScoredKind;
+
+const II_BARE_UNIT = new Set(['resonator.freq', 'resonator.freq1', 'resonator.freq2', 'resonator.freq3', 'resonator.freq4']);
+
+/** The Axe-Fx II calibration resolver (the default). */
+export const iiKind: KindLookup = (key) => {
+  const [block, ...rest] = key.split('.');
+  const k = resolveParamKind('axe-fx-ii', block, rest.join('.'));
+  return { unit: k.unit, source: k.source, decodeWire: k.decodeWire, encodeDisplay: k.encodeDisplay, bareUnit: II_BARE_UNIT.has(key) };
+};
+
+/**
+ * A descriptor's own schemas, exactly what get_param / set_param run. A param
+ * whose decode passes the wire through unchanged and whose encode refuses or
+ * passes through counts as opaque, like an uncalibrated II param.
+ */
+export function kindFromDescriptor(d: DeviceDescriptor, bareUnit: ReadonlySet<string> = new Set()): KindLookup {
+  return (key) => {
+    const dot = key.indexOf('.');
+    const s = d.blocks[key.slice(0, dot)]?.params[key.slice(dot + 1)];
+    if (!s) return { unit: 'unknown', source: 'missing' };
+    const passThrough = [0, 1, 777, 65534].every((w) => { try { return s.decode(w) === w; } catch { return false; } });
+    return {
+      unit: s.unit,
+      source: d.id,
+      decodeWire: passThrough && !s.enum_values ? undefined : (w) => s.decode(w),
+      encodeDisplay: (v) => Number(s.encode(v)),
+      bareUnit: bareUnit.has(key),
+    };
+  };
+}
 
 export interface LabelSample { key: string; wire: number; label: string }
 
@@ -44,7 +91,6 @@ const UNIT_WORDS: Record<string, string[]> = {
   hz: ['hz', 'khz'], ms: ['ms'], seconds: ['sec', 's'], db: ['db'], percent: ['%'], bipolar_percent: ['%', ''],
   degrees: ['deg'], pf: ['pf'], cents: ['ct'], knob: [''], knob_0_10: [''], ratio: [''], count: [''], semitones: [''],
 };
-const BARE_UNIT = new Set(['resonator.freq', 'resonator.freq1', 'resonator.freq2', 'resonator.freq3', 'resonator.freq4']);
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 export function parseLabel(label: string): { num?: number; unit: string; dec: number } {
@@ -98,12 +144,11 @@ export function samplesFromJsonl(text: string): LabelSample[] {
   return out;
 }
 
-export function scoreLabels(samples: readonly LabelSample[]): LabelScore {
+export function scoreLabels(samples: readonly LabelSample[], kindOf: KindLookup = iiKind): LabelScore {
   const perKey = new Map<string, KeyScore>();
   let valueOk = 0, valueBad = 0, opaque = 0, enumBad = 0, enumOk = 0, writeBad = 0, synced = 0, text = 0;
   for (const s of samples) {
-    const [block, ...rest] = s.key.split('.');
-    const kind = resolveParamKind('axe-fx-ii', block, rest.join('.'));
+    const kind = kindOf(s.key);
     const lab = parseLabel(s.label);
     const st = perKey.get(s.key) ?? { n: 0, ok: 0, unitOk: true, unit: kind.unit, labelUnit: lab.unit, bad: [], writeBad: 0, source: kind.source, opaque: 0 };
     st.n++;
@@ -130,7 +175,7 @@ export function scoreLabels(samples: readonly LabelSample[]): LabelScore {
           } catch { st.writeBad++; writeBad++; }
         }
         const words = UNIT_WORDS[kind.unit];
-        if (!(lab.unit === '' && BARE_UNIT.has(s.key)) && (words ? !words.includes(lab.unit) : lab.unit !== '')) st.unitOk = false;
+        if (!(lab.unit === '' && kind.bareUnit) && (words ? !words.includes(lab.unit) : lab.unit !== '')) st.unitOk = false;
       }
     }
     if (v === 'ok') { st.ok++; if (kind.unit === 'enum' || kind.unit === 'bool') enumOk++; else valueOk++; }
