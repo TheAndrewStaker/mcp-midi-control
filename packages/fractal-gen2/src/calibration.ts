@@ -84,7 +84,7 @@ import {
   type AxeFxIIParam,
   type DeviceLabelCalibration,
 } from 'fractal-midi/gen2/axe-fx-ii';
-import { printDisplayValue, displayWriteTarget, roundDisplay } from 'fractal-midi/shared';
+import { printDisplayValue, displayWriteTarget, roundDisplay, spellTempoDivision } from 'fractal-midi/shared';
 
 export type CalibrationProvenance =
   | 'am4-shared'
@@ -1004,7 +1004,17 @@ function resolveEnumWire(param: AxeFxIIParam, value: number | string): number {
     }
     return value;
   }
-  const lower = value.trim().toLowerCase();
+  // Tempo divisions: "1/8.", "dotted eighth", "1/8t" -> the roster's own
+  // "1/8 DOT" / "1/8 TRIP" (same speller as the AM4, so every Fractal accepts
+  // the same spellings). A modifier the roster cannot place is refused, never
+  // dropped.
+  const tempo = spellTempoDivision(value, Object.values(enumValues));
+  if (tempo !== undefined && tempo.canonical === undefined) {
+    throw new Error(
+      `"${value}" names a ${tempo.modifier === 'TRIP' ? 'triplet' : 'dotted'} division that ${param.block}.${param.name} does not offer (call list_params for the full list).`,
+    );
+  }
+  const lower = (tempo?.canonical ?? value).trim().toLowerCase();
   const matches: Array<{ idx: number; label: string }> = [];
   for (const [idxStr, label] of Object.entries(enumValues)) {
     if (label.toLowerCase() === lower) return Number(idxStr);

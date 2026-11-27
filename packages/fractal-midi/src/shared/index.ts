@@ -73,3 +73,5 @@ export type {
   LineageLookupHit,
   LineageLookupResult,
 } from './lineageLookup.js';
+export { spellTempoDivision, isTempoRoster } from './tempoSpelling.js';
+export type { TempoSpelling } from './tempoSpelling.js';

@@ -37,6 +37,28 @@ const BUFFER_DUMP_TIMEOUT_MS = 800;
  * when the dump does not arrive, fails its CRC, or does not walk as the known
  * block-record chain. Never throws.
  */
+/**
+ * Dump + decode the working buffer once, returning its body and the preset
+ * name the buffer itself carries (raw_patch offset 0x08). The name is the
+ * working buffer's, so it reflects an unsaved build or rename, unlike the
+ * READ_PRESET_NAME of the loaded location. `body` is `undefined` when the
+ * dump validates but does not walk as the known block chain; the whole result
+ * is `undefined` when the dump does not arrive or fails its CRC. Never throws.
+ */
+export async function readActiveBufferSnapshot(
+  conn: MidiConnection,
+): Promise<{ body: Am4PresetBody | undefined; name: string } | undefined> {
+  const decoded = await readActiveBufferDecoded(conn);
+  if (decoded === undefined) return undefined;
+  let body: Am4PresetBody | undefined;
+  try {
+    body = decodeAm4PresetBody(decoded.decompressedBody, decoded.decompSize);
+  } catch {
+    body = undefined;
+  }
+  return { body, name: decoded.name };
+}
+
 export async function readActiveBufferBody(conn: MidiConnection): Promise<Am4PresetBody | undefined> {
   const decoded = await readActiveBufferDecoded(conn);
   if (decoded === undefined) return undefined;
@@ -55,7 +77,7 @@ export async function readActiveBufferBody(conn: MidiConnection): Promise<Am4Pre
  */
 export async function readActiveBufferDecoded(
   conn: MidiConnection,
-): Promise<{ decompressedBody: Uint8Array; decompSize: number } | undefined> {
+): Promise<{ decompressedBody: Uint8Array; decompSize: number; name: string } | undefined> {
   try {
     const streamPromise = receivePresetDumpStream(conn, { timeoutMs: BUFFER_DUMP_TIMEOUT_MS });
     conn.send(buildRequestActiveBufferDump());
@@ -65,7 +87,7 @@ export async function readActiveBufferDecoded(
     for (const b of stream.footerBytes) flat.push(b);
     const decoded = decodeAm4RawPatch(Uint8Array.from(flat));
     if (!decoded.crcValid || !decoded.huffmanComplete) return undefined;
-    return { decompressedBody: decoded.decompressedBody, decompSize: decoded.decompSize };
+    return { decompressedBody: decoded.decompressedBody, decompSize: decoded.decompSize, name: decoded.name };
   } catch {
     return undefined;
   }

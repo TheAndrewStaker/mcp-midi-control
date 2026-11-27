@@ -32,7 +32,7 @@
  */
 
 import { KNOWN_PARAMS as AXE_FX_II_KNOWN_PARAMS } from 'fractal-midi/gen2/axe-fx-ii';
-import { CACHE_PARAMS as AM4_CACHE_PARAMS } from 'fractal-midi/am4';
+import { CACHE_PARAMS as AM4_CACHE_PARAMS, KNOWN_PARAMS as AM4_KNOWN_PARAMS } from 'fractal-midi/am4';
 import { PARAM_BY_KEY as AXE_FX_III_PARAM_BY_KEY } from 'fractal-midi/gen3/axe-fx-iii';
 import { FM3_PARAMS_BY_FAMILY } from 'fractal-midi/gen3/fm3';
 import { FM9_PARAMS_BY_FAMILY } from 'fractal-midi/gen3/fm9';
@@ -135,8 +135,12 @@ function hasIIParam(block: string, name: string): boolean {
 }
 
 function hasAM4Param(block: string, name: string): boolean {
+  // The registered catalog (KNOWN_PARAMS, as the II check uses) plus the
+  // editor-cache table: params registered from wire captures rather than the
+  // cache (filter.level, wire-verified; filter.mode) are real and writable.
   const key = `${block}.${name}`;
-  return Object.prototype.hasOwnProperty.call(AM4_CACHE_PARAMS, key);
+  return Object.prototype.hasOwnProperty.call(AM4_CACHE_PARAMS, key)
+    || Object.prototype.hasOwnProperty.call(AM4_KNOWN_PARAMS, key);
 }
 
 function hasIIIParam(family: string, name: string): boolean {

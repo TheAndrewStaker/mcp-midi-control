@@ -59,7 +59,7 @@ import {
 import { formatLocationDisplay } from 'fractal-midi/am4';
 import { createHash } from 'node:crypto';
 import { readAllParams, readPresetName, sendReadAndParse, sendReadAndParseRaw } from '../shared/readOps.js';
-import { readActiveBufferBody, readBypassState } from '../shared/bufferState.js';
+import { readActiveBufferSnapshot, readBypassState } from '../shared/bufferState.js';
 import {
   CHANNEL_BLOCKS,
   channelLetter,
@@ -84,8 +84,7 @@ import {
 } from 'fractal-midi/am4';
 
 import { parseAm4Location } from './schema.js';
-import { isDirty } from '@mcp-midi-control/core/server-shared/bufferDirty.js';
-import { AM4_DIRTY_LABEL } from '../tools/safeEdit.js';
+import { readActiveBufferDirtyState } from '../tools/safeEdit.js';
 
 // Active-location state register (mirrors safeEdit.ts) — read by
 // checkOverwriteTarget to tell a refresh-of-current from a clobber-of-other.
@@ -891,7 +890,10 @@ export const reader: DeviceReader = {
     //     is what names the ACTIVE channel; the amp's channel-selector register
     //     cannot (it reads back derived state, BUG-1). The dump reflects
     //     unsaved edits. `undefined` = not readable this call.
-    const bufferBody = await readActiveBufferBody(ctx.conn);
+    const bufferSnapshot = await readActiveBufferSnapshot(ctx.conn);
+    const bufferBody = bufferSnapshot?.body;
+    // The working buffer's own name (an unsaved build or rename shows here).
+    const bufferName = bufferSnapshot?.name.trim() || undefined;
     const sceneFromBody = bufferBody !== undefined && bufferBody.activeScene <= 3
       ? bufferBody.activeScene
       : undefined;
@@ -1025,10 +1027,13 @@ export const reader: DeviceReader = {
     }
 
     // GAP-1: current stored-location pointer (best-effort, one read) + the
-    // in-memory dirty flag. Lets an agent plan navigation / dirty-buffer
-    // gating from the same call. `is_dirty` sees edits made through this
-    // server only (the AM4 emits no dirty push), so front-panel edits are
-    // invisible to it.
+    // dirty flag. Lets an agent plan navigation / dirty-buffer gating from
+    // the same call. `is_dirty` is the device's own "edited" bit (GET_PATCH
+    // byte[21] & 0x04, the bit the navigation gate trusts): it sees edits from
+    // the front panel, AM4-Edit and OTHER server instances. Only when that
+    // read fails does it fall back to this process's in-memory flag, which
+    // sees nothing but its own writes (2026-11-27: a build made from Claude
+    // Desktop read is_dirty:false from a second session).
     let currentLocation: string | undefined;
     let presetName: string | undefined;
     try {
@@ -1048,7 +1053,12 @@ export const reader: DeviceReader = {
     } catch {
       currentLocation = undefined;
     }
-    const dirty = isDirty(AM4_DIRTY_LABEL);
+    const { dirty, source: dirtySource } = await readActiveBufferDirtyState(ctx.conn);
+    // `name` is what is IN the working buffer. When it differs from the name
+    // stored at the loaded location, the buffer holds something else (a build
+    // or rename not yet saved), so both are reported.
+    const name = bufferName ?? presetName;
+    const storedNameDiffers = bufferName !== undefined && presetName !== undefined && bufferName !== presetName;
 
     if (activeScene === undefined && sceneFromBody !== undefined) activeScene = sceneFromBody + 1;
     const fitNote = fitSnapshotChannels(slots);
@@ -1063,7 +1073,7 @@ export const reader: DeviceReader = {
     }
 
     return {
-      ...(presetName !== undefined ? { name: presetName } : {}),
+      ...(name !== undefined ? { name } : {}),
       slots,
       active_scene: activeScene,
       ...(errors.length > 0 ? { read_warnings: errors } : {}),
@@ -1076,7 +1086,9 @@ export const reader: DeviceReader = {
         both_channels_read: true,
         read_duration_ms: Date.now() - readStartedMs,
         ...(currentLocation !== undefined ? { current_location: currentLocation } : {}),
+        ...(storedNameDiffers ? { stored_name: presetName } : {}),
         is_dirty: dirty,
+        is_dirty_source: dirtySource,
       },
     };
   },

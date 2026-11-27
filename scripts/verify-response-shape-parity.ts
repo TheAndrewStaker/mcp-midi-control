@@ -124,6 +124,10 @@ const PRESET_SNAPSHOT_META_CONTRACT: ShapeContract = {
     'channel_state_hint',
     'current_location',
     'is_dirty',
+    // 2026-11-27: where is_dirty came from (device bit vs this process only),
+    // and the stored location's name when it differs from the buffer's.
+    'is_dirty_source',
+    'stored_name',
     // BK-081 (2026-07-09): Axe-Fx II atomic whole-preset-image read path.
     // 'read_path' names whether the snapshot's params came from the ONE
     // atomic preset-image dump (tear-free across blocks) or the legacy
@@ -182,6 +186,7 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       category: 'Voice-class patch tag (Hydrasynth byte 8); AM4 presets carry no category byte.',
     },
     presetSnapshotMeta: {
+      stored_name: 'Emitted only when the stored location name differs from the working buffer name; the mock buffer is unedited, so the two match.',
       // BUG-1 (2026-07-04): AM4 get_preset now always returns all four
       // channels, so there is no "channel state omitted" nudge to emit.
       // The hint was the omission signal; with nothing omitted it is
@@ -230,6 +235,8 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       // them. Candidate to add to the II reader in a future pass.
       current_location: 'AM4-only (GAP-1): the II reader does not yet surface the active stored-location pointer.',
       is_dirty: 'AM4-only (GAP-1): the II reader does not yet surface a working-buffer dirty flag.',
+      is_dirty_source: 'Rides is_dirty, which the II reader does not yet surface.',
+      stored_name: 'AM4-only: the II reader does not read the loaded location pointer, so has no stored name to compare.',
     },
     readResult: {},
   },
@@ -265,6 +272,8 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       // dirty flag.
       current_location: 'AM4-only (GAP-1): the gen-3 reader does not surface the active stored-location pointer.',
       is_dirty: 'AM4-only (GAP-1): the gen-3 reader does not surface a working-buffer dirty flag.',
+      is_dirty_source: 'Rides is_dirty, which the gen-3 reader does not surface.',
+      stored_name: 'AM4-only: the gen-3 reader does not read the loaded location pointer.',
       // BK-081 (2026-07-09): the atomic whole-preset-image read path is
       // Axe-Fx-II-specific; the gen-3 reader has its own atomic block-
       // inventory read shape and does not emit this field.
@@ -297,6 +306,8 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       channel_state_hint: 'Fractal per-block channel concept; the Hydrasynth has no channels.',
       current_location: 'The Hydrasynth has no active-location register readable over MIDI; the read IS location-addressed instead.',
       is_dirty: 'The Hydrasynth emits no dirty signal and the working buffer has no read; nothing to report.',
+      is_dirty_source: 'Rides is_dirty, which the Hydrasynth cannot report.',
+      stored_name: 'The Hydrasynth read is location-addressed; there is no separate working-buffer name.',
       read_path: 'BK-081 atomic-image read-path field is Axe-Fx-II-specific.',
       image_read_fallback_reason: 'BK-081 atomic-image read-path field is Axe-Fx-II-specific.',
     },

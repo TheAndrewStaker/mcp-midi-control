@@ -93,6 +93,7 @@ import {
   invalidateChannelCache,
   lastKnownChannel,
   lastKnownType,
+  isTypeSelectorParam,
   observeWrittenParam,
   resolveChannel,
   switchBlockChannel,
@@ -486,7 +487,8 @@ export const writer: DeviceWriter = {
     const inBatchChannels: Record<string, number> = {};
 
     for (const op of ops) {
-      const isTypeOp = op.name === 'type' || op.name === 'mode';
+      // filter/amp/chorus/phaser `mode` is a setting, not the type: see isTypeSelectorParam.
+      const isTypeOp = isTypeSelectorParam(op.block, op.name);
 
       // Refusal gate runs BEFORE the wire op. Skipped for type writes
       // themselves (they're never type-gated against themselves), and

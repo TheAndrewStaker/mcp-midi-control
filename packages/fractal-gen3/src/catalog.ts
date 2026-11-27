@@ -37,7 +37,7 @@ import {
   normalizeLabel,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import { type Param as AxeFxIIIParam } from 'fractal-midi/gen3/axe-fx-iii';
-import { displayToWire, wireToDisplay, roundDisplay } from 'fractal-midi/shared';
+import { displayToWire, wireToDisplay, roundDisplay, spellTempoDivision } from 'fractal-midi/shared';
 
 export type { AxeFxIIIBlock, AxeFxIIIParam };
 
@@ -228,6 +228,16 @@ function makeEnumEncode(
         throw new Error(`${family}.${paramKey} expects an ordinal 0..65534 or a type name: ${value}`);
       }
       return asNum;
+    }
+    // Tempo divisions: "1/8.", "dotted eighth", "1/8t" -> the roster's own
+    // "1/8 DOT" / "1/8 TRIP", the same speller as the AM4 and II. A modifier
+    // the roster cannot place is refused, never dropped.
+    const tempo = spellTempoDivision(value, labels);
+    if (tempo !== undefined) {
+      if (tempo.canonical === undefined) {
+        throw new Error(`${family}.${paramKey} has no ${tempo.modifier === 'TRIP' ? 'triplet' : 'dotted'} form of "${value}"`);
+      }
+      value = tempo.canonical;
     }
     let ord = reverse.get(normalizeLabel(value));
     if (ord === undefined) {

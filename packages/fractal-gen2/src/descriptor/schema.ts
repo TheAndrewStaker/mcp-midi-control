@@ -181,6 +181,13 @@ function collectAutoAliases(param: AxeFxIIParam, canonicalName: string): string[
 // `set_block` lets the LLM pass either the display name ("Amp 1") or
 // the block-slug ("amp"); the descriptor maps both → effectId.
 
+/**
+ * Blocks every II preset carries that never occupy a grid location: Input
+ * Noise Gate (139), Output (140, the per-scene output levels) and Controllers
+ * (141). Marked `fixed` so placement pre-flights do not warn on their params.
+ */
+const FIXED_BLOCK_IDS: ReadonlySet<number> = new Set([139, 140, 141]);
+
 export function buildBlockTypes(isBlockAvailable?: (block: AxeFxIIBlock) => boolean): Record<string, BlockTypeMeta> {
   const result: Record<string, BlockTypeMeta> = {};
   for (const block of AXE_FX_II_BLOCKS) {
@@ -189,6 +196,7 @@ export function buildBlockTypes(isBlockAvailable?: (block: AxeFxIIBlock) => bool
     result[slug] = {
       wire_value: block.id,
       display_name: block.name,
+      ...(FIXED_BLOCK_IDS.has(block.id) ? { fixed: true } : {}),
     };
   }
   return result;

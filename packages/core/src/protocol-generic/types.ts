@@ -846,6 +846,12 @@ export interface BlockTypeMeta {
   /** Wire value for `set_block(block_type=...)`. */
   wire_value: number;
   display_name: string;
+  /**
+   * True for a block every preset carries that never sits in a grid
+   * location (Axe-Fx II Output, Controllers, Input Noise Gate). Its params
+   * always land, so the "block not placed" / "unrouted" pre-flights skip it.
+   */
+  fixed?: boolean;
 }
 
 // ── Slot / location refs ────────────────────────────────────────────
@@ -1785,13 +1791,25 @@ export interface PresetSnapshotMeta {
   current_location?: string;
   /**
    * True when the working buffer has unsaved edits relative to the last
-   * loaded/saved state, per the server's dirty tracker. False when known
-   * clean; absent when the device provides no dirty signal. On the AM4
-   * this reflects the in-memory edit tracker (the device emits no dirty
-   * push), so it is authoritative for edits made THROUGH this server but
-   * cannot see front-panel edits.
+   * loaded/saved state. False when known clean; absent when the device
+   * provides no dirty signal. On the AM4 it is the device's own "edited"
+   * bit (the same verdict the navigation gate uses), so it sees edits from
+   * the front panel, AM4-Edit and other server instances; see
+   * `is_dirty_source`.
    */
   is_dirty?: boolean;
+  /**
+   * Where `is_dirty` came from: `device` (the unit reported it) or
+   * `this_server_only` (the device read failed, so only this process's own
+   * writes are counted and edits made elsewhere are invisible).
+   */
+  is_dirty_source?: 'device' | 'this_server_only';
+  /**
+   * The name stored at `current_location`, present only when it differs
+   * from the working buffer's own name in `name` (an unsaved build or
+   * rename).
+   */
+  stored_name?: string;
 }
 
 /**

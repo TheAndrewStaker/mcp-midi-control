@@ -46,6 +46,7 @@ import {
     invalidateChannelCache,
     lastKnownChannel,
     lastKnownType,
+    isTypeSelectorParam,
     observeWrittenParam,
     preflightApplicabilityWarning,
     resolveChannel,
@@ -337,7 +338,7 @@ export function prepareApplyPresetWrites(
         // of the apply continue. The skip list surfaces in the response
         // so the agent can honestly report what didn't land instead of
         // pretending the silent no-op was a successful write.
-        if (paramName !== 'type' && paramName !== 'mode') {
+        if (!isTypeSelectorParam(canonicalBlock, paramName)) {
             const effectiveTypes: Record<string, number> = {
                 ...lastKnownType,
                 ...inBatchTypes,
@@ -362,7 +363,7 @@ export function prepareApplyPresetWrites(
         }
         // Record type writes for downstream applicability checks in the
         // same batch. Resolved value is the post-encode wire enum index.
-        if (paramName === 'type' || paramName === 'mode') {
+        if (isTypeSelectorParam(canonicalBlock, paramName)) {
             inBatchTypes[canonicalBlock] = Math.round(resolved);
         }
         const enumNameFor = (idx: number): string | undefined =>

@@ -698,6 +698,25 @@ function mockAxeFxIIConnection(): AxeFxIIConnection {
     return frames;
   };
 
+  // SET_GRID_CELL (fn 0x05) and SET_CELL_ROUTING (fn 0x06) responder: the
+  // device answers both with a MULTIPURPOSE_RESPONSE `64 [fn] [result]`
+  // (setParam.ts, Q8.02 XL+). The apply executor waits for that ACK and
+  // reports an unanswered placement or cable as unconfirmed (ok:false), so
+  // without this an apply_preset with a chain could never succeed under the
+  // mock. Always answers 0x00 OK: the mock does not model a rejection.
+  const FUNC_MULTIPURPOSE_RESPONSE_MOCK = 0x64;
+  const buildGridWriteAckMockResponse = (outgoing: number[]): number[] | undefined => {
+    if (outgoing.length < 8) return undefined;
+    if (outgoing[0] !== SYSEX_START_BYTE) return undefined;
+    if (outgoing[1] !== 0x00 || outgoing[2] !== 0x01 || outgoing[3] !== 0x74) return undefined;
+    const fn = outgoing[5];
+    if (fn !== 0x05 && fn !== 0x06) return undefined;
+    const modelId = outgoing[4];
+    const head = [SYSEX_START_BYTE, 0x00, 0x01, 0x74, modelId, FUNC_MULTIPURPOSE_RESPONSE_MOCK, fn, 0x00];
+    const cs = head.reduce((a, b) => a ^ b, 0) & 0x7f;
+    return [...head, cs, SYSEX_END_BYTE];
+  };
+
   return {
     send: (bytes) => {
       // Multi-frame responders first (a dump request answers with a
@@ -726,7 +745,8 @@ function mockAxeFxIIConnection(): AxeFxIIConnection {
         ?? buildSceneNumberMockResponse(bytes)
         ?? buildEmptyGridResponse(bytes)
         ?? buildPresetNameResponse(bytes)
-        ?? buildPresetNumberMockResponse(bytes);
+        ?? buildPresetNumberMockResponse(bytes)
+        ?? buildGridWriteAckMockResponse(bytes);
       if (response !== undefined) {
         // Dispatch on next tick so the sender's await/receive setup has
         // time to register its predicate handler before the response

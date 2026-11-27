@@ -323,7 +323,14 @@ function validateParamMap(
     // Step 2: concept-key resolution. If the agent typed a concept-key
     // (either fully-qualified `block.concept` or just `concept` for the
     // current block), rewrite to the device-local name.
-    const conceptResult = resolveDescriptorConceptKey(descriptor.concept_keys, blockKey, paramName);
+    // A name the block already owns is never rewritten: an exact native
+    // match wins over a concept-key, as it does in resolveParamName
+    // (set_param / set_params). 2026-11-27: AM4 filter.resonance (a real
+    // knob on the wah types) was rewritten to filter.q and then dropped as
+    // not applicable, so every auto_wah recipe lost its resonance.
+    const conceptResult = block.params[paramName] !== undefined
+      ? undefined
+      : resolveDescriptorConceptKey(descriptor.concept_keys, blockKey, paramName);
     if (
       conceptResult !== undefined
       && conceptResult.localName !== paramName.toLowerCase()
@@ -796,13 +803,28 @@ export function collectApplyPresetPreflight(
         }
         if (paramMap !== null && typeof paramMap === 'object' && !Array.isArray(paramMap)) {
           const innerNormalized: Record<string, unknown> = {};
+          // A per-channel `color` names THIS channel's LED colour, which a
+          // device may store as a letter-keyed param (AM4
+          // amp.channel_a_color..channel_d_color). Map it to that param so
+          // the documented `channels:{A:{color:"Purple"}}` form validates
+          // (2026-11-27: it was refused as an unknown param, and the agent
+          // dropped the colour on retry).
+          const channelColorParam = `channel_${upperCh.toLowerCase()}_color`;
+          const channelMap: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(paramMap as Record<string, unknown>)) {
+            const isColorKey = k === 'color' || k === 'led_color' || k === 'channel_color';
+            const target = isColorKey && block?.params[k] === undefined && block?.params[channelColorParam] !== undefined
+              ? channelColorParam
+              : k;
+            channelMap[target] = v;
+          }
           validateParamMap(
             descriptor,
             blockKey,
             `slots[${i}].params.${chKey}`,
             i,
             `${slotContext} channels.${chKey}`,
-            paramMap as Record<string, unknown>,
+            channelMap,
             errors,
             info,
             innerNormalized,

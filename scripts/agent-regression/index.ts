@@ -200,6 +200,19 @@ async function main(): Promise<void> {
     } else {
       console.log(`✗ ${verdict.cliVersion}, MCP ${verdict.status}, ${verdict.toolCount} tools.`);
       console.error('');
+      if (verdict.status === 'disabled') {
+        // Seen 2026-11-27: `/mcp` > disable in an interactive session in this
+        // folder writes the server name to the project's disabledMcpServers
+        // (~/.claude.json), and the child claude honours it even under
+        // --strict-mcp-config, because the sweep's server has the same name.
+        console.error('The mcp-midi-control server is DISABLED for this project folder');
+        console.error('(~/.claude.json, projects > this path > disabledMcpServers), and the');
+        console.error('sweep\'s child claude honours that even with its own --mcp-config.');
+        console.error('Re-enable it with /mcp in a Claude Code session here, then make no');
+        console.error('device tool calls in that session while the sweep runs, so its');
+        console.error('server never takes the MIDI ports.');
+        process.exit(2);
+      }
       console.error('Agent sweep would fail every case: the claude CLI is not waiting for');
       console.error('the MCP server to connect before emitting the init event. The agent');
       console.error('sees an empty tool surface and hallucinates <function_calls> XML in prose.');

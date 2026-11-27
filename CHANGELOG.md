@@ -8,7 +8,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Each released version has one entry here and one corresponding commit. Fixes
 ship as patch releases.
 
-## [Unreleased] (0.10.0)
+## [0.10.0] - 2026-11-27
 
 **New tool: `set_channel`.** Switches a placed block to another channel on the
 active scene: AM4 (amp / drive / reverb / delay, acked on the device echo) and
@@ -62,8 +62,42 @@ input boost). `import_preset` no longer reports a false mismatch. `set_bypass`
 on a block that is not placed refuses instead of reporting success.
 `get_preset` returns the active channel by default (`include_channel_state`
 for all four). "USA IIC+" and similar amp names resolve. `get_param` echoes the
-channel it read. A channel that only an unlisted scene uses no longer warns as
+channel it read when one is named. A channel that only an unlisted scene uses no longer warns as
 inaudible.
+
+**AM4 `get_preset` reports what is in the working buffer.** `is_dirty` is now
+the AM4's own "edited" flag, the same one the switch-preset guard reads, so it
+sees edits from the front panel, AM4-Edit and other server instances (it used
+to count only this server's own writes). `is_dirty_source` says which answered.
+`name` is the working buffer's name, so an unsaved build shows its own; the
+name stored at the location appears as `stored_name` when the two differ.
+Hardware-confirmed on the AM4.
+
+**Dotted and triplet tempo spellings keep their modifier on every Fractal.**
+On the AM4, `"1/8."` used to resolve to plain `1/8`, silently dropping the dot.
+`"1/8."`, `"1/8 dotted"`, `"dotted eighth"`, `"1/8d"` and `"1/8t"` now resolve
+to the roster's `1/8 DOT` or `1/8 TRIP` on the AM4, Axe-Fx II and the gen-3
+family. A dotted or triplet division the roster does not have is refused.
+
+**AM4 filter, amp, chorus and phaser `mode` no longer replaces the block's
+type in the server's memory.** Setting `filter.mode` to BANDPASS on a Touch-Wah
+made every later wah knob refuse as "not exposed on filter.type wire 1" until
+the type was written again. Only the volume/pan block uses `mode` as its type.
+Hardware-confirmed on the AM4.
+
+**`apply_preset` keeps a device's own param name.** The AM4's `filter.resonance`
+was rewritten to `filter.q` by a cross-device alias and then dropped, so the
+auto-wah recipes never set resonance. A name the block already has now wins
+over an alias, as it already did in `set_param`. The AM4 auto-wah recipes also
+set `mode: BANDPASS` (the LOWPASS default barely sweeps); the Hendrix recipe
+uses values tuned by ear on an AM4.
+
+**A per-channel `color` in an AM4 `apply_preset` amp is accepted**, as the
+guidance says, and sets that channel's LED colour. It was refused as an
+unknown param. Hardware-confirmed on the AM4.
+
+**Axe-Fx II: writing Output, Controllers or Input Noise Gate params no longer
+warns that the block is not placed.** Those blocks are in every preset.
 
 **Axe-Fx II: values read and set the way the front panel shows them,
 hardware-confirmed on an XL+.** The II prints its own display text in every

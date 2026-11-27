@@ -59,8 +59,11 @@ function isPseudoBlock(descriptor: DeviceDescriptor, canonicalBlock: string): bo
   // each block_types key before comparing — otherwise every real II block
   // reads as a pseudo-block and its unplaced/unrouted warnings are lost.
   const slug = canonicalBlock.trim().toLowerCase();
-  for (const key of Object.keys(descriptor.block_types)) {
-    if (key.trim().toLowerCase().replace(/\s+\d+$/, '') === slug) return false;
+  for (const [key, meta] of Object.entries(descriptor.block_types)) {
+    // A fixed block (II Output / Controllers / Input Noise Gate) is in every
+    // preset and never on the grid, so it behaves like a pseudo-block here:
+    // 2026-11-27, output.scene_2_main acked but warned "Output not placed".
+    if (key.trim().toLowerCase().replace(/\s+\d+$/, '') === slug) return meta.fixed === true;
   }
   return true;
 }

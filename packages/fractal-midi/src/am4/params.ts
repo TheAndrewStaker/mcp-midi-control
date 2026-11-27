@@ -12,6 +12,7 @@
 import type { ParamId } from './setParam.js';
 import { CACHE_PARAMS } from './cacheParams.js';
 import { roundDisplay } from '../shared/displayPrint.js';
+import { spellTempoDivision } from '../shared/tempoSpelling.js';
 import { AMP_GHOST_PARAMS } from './cacheOracleParams.generated.js';
 import {
   AMP_TYPES,
@@ -426,6 +427,22 @@ export function resolveEnumValue(param: Param, input: number | string): number |
 
   // Relaxed match: lowercase, collapse non-alphanumeric to single space.
   const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+  // Tempo divisions: a dotted / triplet spelling must keep its modifier.
+  // The relaxed match below strips punctuation, so "1/8." used to land on
+  // plain "1/8" (a silent wrong value, found 2026-11-27). Rewrite the
+  // spelling to the roster's own "<div> DOT" / "<div> TRIP" form; when the
+  // input carries a modifier the roster cannot place, refuse rather than
+  // fall through and drop it.
+  const tempo = spellTempoDivision(trimmed, Object.values(param.enumValues));
+  if (tempo !== undefined) {
+    if (tempo.canonical === undefined) return undefined;
+    for (const [idx, name] of Object.entries(param.enumValues)) {
+      if (normalize(name) === normalize(tempo.canonical)) return Number(idx);
+    }
+    if (tempo.modifier !== undefined) return undefined;
+  }
+
   const target = normalize(trimmed);
   for (const [idx, name] of Object.entries(param.enumValues)) {
     if (normalize(name) === target) return Number(idx);
@@ -646,6 +663,12 @@ export const SCENE_MIDI_TYPE_ENUM: Record<number, string> = (() => {
  * with the corrected ranges.
  */
 
+/** Gate rosters from the AM4-Edit 2.02 cache (were partial: RMS only, Soft only). */
+const GATE_DETECTOR_ROSTER: Readonly<Record<number, string>> = { 0: 'RMS', 1: 'Peak' };
+const GATE_KNEE_ROSTER: Readonly<Record<number, string>> = {
+  0: 'Hard', 1: 'Med-Hard', 2: 'Medium', 3: 'Med-Soft', 4: 'Soft',
+};
+
 /**
  * AM4 stock DynaCab roster, in DEVICE order (fw 2.00). Wire ordinal is
  * 0-based; AM4-Edit and the front panel display the 1-based index as an
@@ -659,12 +682,6 @@ export const SCENE_MIDI_TYPE_ENUM: Record<number, string> = (() => {
  * (read through UI Automation, fw 2.02, 2026-11-26). The earlier reading
  * of the picker screenshot had the pair inverted.
  */
-/** Gate rosters from the AM4-Edit 2.02 cache (were partial: RMS only, Soft only). */
-const GATE_DETECTOR_ROSTER: Readonly<Record<number, string>> = { 0: 'RMS', 1: 'Peak' };
-const GATE_KNEE_ROSTER: Readonly<Record<number, string>> = {
-  0: 'Hard', 1: 'Med-Hard', 2: 'Medium', 3: 'Med-Soft', 4: 'Soft',
-};
-
 export const AM4_DYNACAB_ROSTER: Readonly<Record<number, string>> = {
   0: '1x8 5F1 Tweed',
   1: '1x8 Princetone',
@@ -1874,8 +1891,9 @@ export const KNOWN_PARAMS = {
   //     both cabs (wire is 0-based; AM4-Edit prefixes the 1-based index),
   //     0x43=2.0 ("Dynamic 1") and 0x44=3.0 ("Dynamic 2").
   //   • hw-133-am4-cab-dropdown-2026-07-15.png: the full 45-entry stock
-  //     DynaCab picker, numbered 01-45 (device order - NOT the wiki
-  //     wiki's alphabetical list, which inverts 24/25 and 33/34).
+  //     DynaCab picker, numbered 01-45 (device order - NOT the
+  //     wiki's alphabetical list). Wire 23/24 order: see the
+  //     AM4_DYNACAB_ROSTER doc comment (corrected 2026-11-26).
   //   • hw-133-am4-mic-dropdown-2026-07-15.png + live clamp probe
   //     (probe-am4-cab-verify-steps.ts --mic-clamp, 2026-07-15): mic
   //     roster size 4 (writes 0..3 land, 4 clamps to 3). Ribbon=1 read
@@ -4930,11 +4948,11 @@ export const KNOWN_PARAMS = {
 
   // REMOVED 2026-07-15 (session review finding): the old "DynaCab quad"
   // (`amp.dynacab_type_1/_type_2/_mic_1/_mic_2`) that lived here was a
-  // SECOND registration of pidHigh 0x41-0x44 with a GUESSED cab roster
-  // whose order was wrong at ordinals 23/24 (it had 23='2x12 5153
-  // STEALTH' / 24='2x12 65 BASSGUY'; the device picker - hw-133 cab
-  // dropdown screenshot - has them the other way around), so a set-by-
-  // name through it placed the wrong cab. The hardware-anchored entries
+  // SECOND registration of pidHigh 0x41-0x44 with a GUESSED cab roster.
+  // A duplicate registration with its own roster can drift from the real
+  // one, so it went; the one roster is AM4_DYNACAB_ROSTER (wire 23 =
+  // '2x12 5153 Stealth', 24 = '2x12 65 Bassguy', per the AM4-Edit 2.02
+  // cache and UI read-back, 2026-11-26). The hardware-anchored entries
   // are `amp.dynacab_1_cab/_2_cab/_1_mic/_2_mic` (pidHigh order, near
   // `amp.dynacab`); the old names live on as PARAM_ALIASES so any agent
   // that learned them resolves to the correct roster.
