@@ -13,10 +13,17 @@ import { AM4_PORT_NEEDLES } from '@mcp-midi-control/am4/midi.js';
 
 import {
     AM4_LABEL,
+    MAX_STAND_DOWN_MS,
     STALE_HANDLE_TIMEOUT_THRESHOLD,
+    clearConnectionErrors,
     ensureConnection,
+    handOffConnection,
+    heldConnectionLabels,
     holdsPortWhileIdle,
+    isConnectionOpen,
     portIdleReleaseMs,
+    resumeConnection,
+    standDownUntil,
 } from '@mcp-midi-control/core/server-shared/connections.js';
 import {
     describeAgo,
@@ -100,6 +107,81 @@ function patternVerdict(needles: readonly string[], inputs: readonly PortRow[], 
         ? `No MIDI ports of any kind are visible, so nothing to match ${label} against. This usually means no MIDI driver is installed.`
         : `No MIDI ports match ${label}. Check USB cable, power, and driver.`;
     return forAm4 ? `${base} ${AM4_DRIVER_HINT}` : base;
+}
+
+type ToolText = { content: Array<{ type: 'text'; text: string }> };
+
+/**
+ * reconnect_midi release:true. Frees the port and lease of one device (`port`)
+ * or of every device this session holds, so another session or a script can
+ * open it. With `standDownMin`, this session also stays off for that long; with
+ * no `port`, the stand-down covers every registered device, because a device
+ * already idle-released would otherwise be reopened by this session's next call.
+ * Never asks another instance to do anything (the rejected 2026-09-03 handoff).
+ */
+async function releaseDevices(port: string | undefined, standDownMin: number | undefined): Promise<ToolText> {
+    const devices = listRegisteredDevices();
+    const labelOf = (d: DeviceDescriptor): string => d.connection_label ?? d.id;
+    const nameOf = (label: string): string => devices.find((d) => labelOf(d) === label)?.display_name ?? label;
+    let targets: string[];
+    if (port !== undefined) {
+        const desc = resolveDevice(port);
+        if (desc === undefined) {
+            return { content: [{ type: 'text', text: `No registered device matches "${port}". Nothing was released.` }] };
+        }
+        targets = [labelOf(desc)];
+    } else {
+        targets = standDownMin !== undefined
+            ? [...new Set([...devices.map(labelOf), ...heldConnectionLabels()])]
+            : heldConnectionLabels();
+    }
+    if (targets.length === 0) {
+        return { content: [{ type: 'text', text: 'This session holds no device, so there is nothing to release.' }] };
+    }
+    const ms = standDownMin !== undefined ? standDownMin * 60_000 : 0;
+    const released: string[] = [];
+    const blind: string[] = [];
+    const busy: string[] = [];
+    let until: number | undefined;
+    for (const label of targets) {
+        try {
+            // Takes the endpoint lock: never close a port under an in-flight op.
+            await runExclusiveOnEndpoint(label, 'reconnect_midi release', async () => {
+                const r = handOffConnection(label, ms);
+                if (r.closed || port !== undefined) released.push(nameOf(label));
+                if (r.heldWhileIdle && r.closed) blind.push(nameOf(label));
+                if (r.until !== undefined) until = r.until;
+                if (label === AM4_LABEL) invalidateChannelCache();
+            });
+        } catch (err) {
+            busy.push(err instanceof EndpointBusyError
+                ? `${nameOf(label)} (busy: ${err.holder?.opName ?? 'an in-flight operation'}; retry when it finishes)`
+                : `${nameOf(label)} (${err instanceof Error ? err.message : String(err)})`);
+        }
+    }
+    const lines: string[] = [];
+    if (released.length > 0) {
+        lines.push(`Released ${released.join(', ')}: port closed and lease freed; another session or script can open it now.`);
+    } else if (busy.length === 0) {
+        lines.push('No device was open in this session; nothing to close.');
+    }
+    if (blind.length > 0) {
+        lines.push(
+            `${blind.join(', ')}: this session can no longer see front-panel edits, so its buffer now counts as edited: ` +
+            'a preset switch here needs on_active_preset_edited ("discard" or "save_active_first").',
+        );
+    }
+    if (until !== undefined) {
+        const at = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        lines.push(
+            `Standing down until ${at}: this session refuses to reopen ${port !== undefined ? nameOf(targets[0]) : 'any device'} until then. ` +
+            'Call reconnect_midi without release to resume sooner.',
+        );
+    } else if (released.length > 0) {
+        lines.push('This session reopens it on its next call to that device.');
+    }
+    if (busy.length > 0) lines.push(`Not released: ${busy.join('; ')}.`);
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
 }
 
 export function registerMidiControlTools(server: McpServer): void {
@@ -194,6 +276,15 @@ export function registerMidiControlTools(server: McpServer): void {
                 leaseNote = `\nNOTE: ${foreign.length} device lease(s) are held by another mcp-midi-control instance; see "Device leases" below.`;
             }
         }
+        // Stand-downs (reconnect_midi release:true + stand_down_min): THIS
+        // instance's own refusal to reopen a device. In-process, so only this
+        // instance's listing shows it; other instances just see a free lease.
+        const stood = listRegisteredDevices()
+            .map((dd) => ({ name: dd.display_name, until: standDownUntil(dd.connection_label ?? dd.id) }))
+            .filter((x) => x.until !== undefined);
+        const standDownSection = stood.length === 0 ? '' :
+            '\n\nStood down (this instance will not reopen until the time shown; reconnect_midi without release resumes):\n' +
+            stood.map((x) => `  ${x.name}: until ${new Date(x.until as number).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`).join('\n');
         return {
             content: [{
                 type: 'text',
@@ -204,7 +295,8 @@ export function registerMidiControlTools(server: McpServer): void {
                     `\n\nOutputs (${outputs.length}):\n` +
                     (outputs.length ? outputs.map(format).join('\n') : '  (none)') +
                     serialSection +
-                    leaseSection,
+                    leaseSection +
+                    standDownSection,
             }],
         };
     });
@@ -212,13 +304,23 @@ export function registerMidiControlTools(server: McpServer): void {
     server.registerTool('reconnect_midi', {
         title: 'Reconnect MIDI',
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-        description: `You almost never need this. The server opens or refreshes the MIDI handle on EVERY tool call, binds to whatever device is present, and auto-reconnects after ${STALE_HANDLE_TIMEOUT_THRESHOLD} consecutive ack-less writes. After plugging in or switching a device, do NOT call this first; just call the tool you want (get_preset, apply_preset, etc.) and it connects. Use it ONLY to recover a handle that genuinely died mid-session (physical USB replug or power-cycle the auto-reconnect missed). It is not a warm-up step and does not fix cold-start ack drops; for those, just retry the call once. - Without \`port\`: reconnects every registered device currently visible on the bus; if none are visible, returns registered devices + visible ports to diagnose. - With \`port\`: case-insensitive needle to target one device (e.g. "am4", "hydra", "axe-fx").`,
+        description: `Rarely needed: every tool call opens the device itself, and a handle is reopened after ${STALE_HANDLE_TIMEOUT_THRESHOLD} ack-less writes. Not a warm-up step; after plugging a device in, just call the tool you want. Two uses: (1) recover a handle that died mid-session (USB replug, power-cycle) when the retried call still fails; (2) release:true, when the user wants another session or script to drive a device: frees this session's port and lease now (the Axe-Fx II otherwise keeps its port all session). Without \`port\` it acts on the devices this session holds.`,
         inputSchema: {
             port: z.string().optional().describe(
-                'Optional port-name needle to reconnect. Omit to reconnect every registered device currently visible on the MIDI bus. Pass a substring of the port name to target one device.',
+                'Port-name needle for one device (e.g. "am4", "hydra", "axe-fx"). Omit for every device this session holds.',
+            ),
+            release: z.boolean().optional().describe(
+                'true: close the port and free the lease instead of reopening.',
+            ),
+            stand_down_min: z.number().int().min(1).max(MAX_STAND_DOWN_MS / 60_000).optional().describe(
+                'With release: refuse to reopen for this many minutes. A plain reconnect_midi resumes early.',
             ),
         },
-    }, async ({ port }) => {
+    }, async ({ port, release, stand_down_min }) => {
+        if (stand_down_min !== undefined && release !== true) {
+            return { content: [{ type: 'text', text: 'stand_down_min needs release:true. Nothing was changed.' }] };
+        }
+        if (release === true) return releaseDevices(port, stand_down_min);
         // When called with no port, scan visible MIDI ports and reconnect
         // every registered device that's present. Pre-fix the tool
         // defaulted to AM4 — agents on a non-AM4 setup (e.g. only the
@@ -240,6 +342,9 @@ export function registerMidiControlTools(server: McpServer): void {
             type Attempted = { display: string; label: string; error?: string };
             const attempted: Attempted[] = [];
             const skipped: string[] = [];
+            const notOpen: string[] = [];
+            const resumed: string[] = [];
+            clearConnectionErrors();
             for (const desc of devices) {
                 const visible = desc.port_match.some((m) => {
                     if (m.pattern instanceof RegExp) {
@@ -254,6 +359,13 @@ export function registerMidiControlTools(server: McpServer): void {
                     continue;
                 }
                 const label = desc.connection_label ?? desc.id;
+                if (resumeConnection(label)) resumed.push(desc.display_name);
+                // Only what THIS session holds: reopening every visible device
+                // took the lease of devices another session was using.
+                if (!isConnectionOpen(label)) {
+                    notOpen.push(desc.display_name);
+                    continue;
+                }
                 try {
                     // Connection-arbiter Phase B: a forced reconnect closes the
                     // port, so it takes the endpoint lock like any other op — it
@@ -286,7 +398,13 @@ export function registerMidiControlTools(server: McpServer): void {
                 lines.push('Reconnect attempts that errored:');
                 for (const a of failList) lines.push(`  ${a.display}: ${a.error}`);
             }
-            if (okList.length === 0 && failList.length === 0) {
+            if (resumed.length > 0) lines.push(`Stand-down ended for: ${resumed.join(', ')}.`);
+            if (okList.length === 0 && failList.length === 0 && notOpen.length > 0) {
+                lines.push(
+                    `Nothing to reconnect: this session has no open handle on ${notOpen.join(', ')}. ` +
+                    'The next tool call for each opens it fresh.',
+                );
+            } else if (okList.length === 0 && failList.length === 0) {
                 lines.push(
                     `No registered devices are currently visible on the MIDI bus. ` +
                     `Registered: ${skipped.join(', ') || '(none)'}. ` +
@@ -304,6 +422,7 @@ export function registerMidiControlTools(server: McpServer): void {
         try {
             // Connection-arbiter Phase B: reconnect takes the endpoint lock so
             // it can never close the port under an in-flight operation.
+            resumeConnection(label);
             await runExclusiveOnEndpoint(label, 'reconnect_midi', async () => {
                 ensureConnection(label, true);
                 if (isAM4) {

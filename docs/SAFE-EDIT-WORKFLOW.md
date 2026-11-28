@@ -182,7 +182,11 @@ Three strategies depending on what the device exposes over MIDI:
 **Device-sourced broadcast (Axe-Fx II).** The device emits a state-
 broadcast that fires on edits (`0x74` triple). We listen passively
 and flip an in-memory `dirty[device]` flag. Device-sourced and
-authoritative.
+authoritative, but only while the port is open, which is why the II keeps
+its port all session. When a session gives the port up on purpose
+(`reconnect_midi` `release: true`) it can no longer hear the broadcast, so
+the release marks the buffer dirty: the next navigation from that session
+refuses until the caller passes `discard` or `save_active_first`.
 
 **Deterministic in-memory flag (AM4).** Hardware probing confirmed AM4
 emits zero unsolicited MIDI on front-panel edits; no push signal exists.

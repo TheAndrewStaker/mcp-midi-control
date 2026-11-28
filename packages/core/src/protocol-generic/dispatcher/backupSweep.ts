@@ -31,6 +31,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 
 import { requireDevice, toWirePack, withEndpoint, withHandleRetry } from './core.js';
+import { executeTreeBackup } from './backupTrees.js';
 import {
   backupTimestamp,
   defaultBackupDir,
@@ -90,6 +91,10 @@ export interface BackupItemResult {
   name?: string;
   byte_length?: number;
   error?: string;
+  /** Folder-unit backups: how many files the copy holds. */
+  files?: number;
+  /** Folder-unit backups: why this unit was copied ('first copy' / 'changed'). */
+  reason?: string;
 }
 
 export interface BackupDeviceResult {
@@ -102,6 +107,10 @@ export interface BackupDeviceResult {
   saved: number;
   empty: number;
   failed: number;
+  /** Folder-unit backups: units left alone because nothing in them changed. */
+  unchanged?: number;
+  /** Folder-unit backups: bytes copied by this call. */
+  bytes_copied?: number;
   duration_ms: number;
   items: readonly BackupItemResult[];
   restore_with?: string;
@@ -246,6 +255,12 @@ async function backupOne(
 export async function executeBackupDevice(args: BackupDeviceArgs): Promise<BackupDeviceResult> {
   const descriptor = requireDevice(args.port);
   const policy = resolveBackupPolicy(descriptor);
+
+  // A device whose stored unit is a folder (an MPC project) is copied as files,
+  // changed units only: a different job from the byte-dump sweep below.
+  if (descriptor.reader.listBackupTrees !== undefined) {
+    return executeTreeBackup(descriptor, policy, args, quoteDuration);
+  }
 
   // Scope default. A bare `backup_device(port)` means "save what I am working
   // on right now", so it resolves to the working buffer wherever one exists:

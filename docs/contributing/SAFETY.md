@@ -34,7 +34,11 @@ second instance cannot read or write the held device and says who has it
 the port back 15 seconds after its last operation on the device (the Axe-Fx II
 excepted: it keeps its port so its edit-buffer-dirty signal is never missed),
 and `list_midi_ports` shows every lease from either session. If a device stays
-held, the other session is mid-operation: let it finish, or quit it.
+held, the other session is mid-operation: let it finish, or ask that session to
+let go (`reconnect_midi` with `release: true`, plus `stand_down_min` to keep it
+off the device while you test), or quit it. A released Axe-Fx II cannot see
+front-panel edits, so that session then treats its buffer as edited and asks
+before switching presets.
 
 Contributors hit this. It is the single most common reason "nothing happens"
 during a test.

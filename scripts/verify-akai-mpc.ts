@@ -9,7 +9,19 @@ import { MPC_ONE_G2_DESCRIPTOR, resolveChannel } from '@mcp-midi-control/akai-mp
 import { MPC_ONE_G2 } from '@mcp-midi-control/akai-mpc/devices/mpcOneG2.js';
 import type { DispatchCtx } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { projectUnitsIn } from '@mcp-midi-control/akai-mpc/storage/projectTrees.js';
+import { envKnob, envSeconds, keygroupTrack, keygroupTrackFile, velocityBands, type Keygroup, type KeygroupLayer, type KeygroupProgram } from '@mcp-midi-control/akai-mpc/codec/keygroupTrack.js';
+import { keygroupsFromSamples, parseSampleName, type KeygroupMode, type SampleFile } from '@mcp-midi-control/akai-mpc/codec/keygroupLayout.js';
+import { parseTrackFile, serializeTrackFile, trackFileText } from '@mcp-midi-control/akai-mpc/codec/trackFile.js';
+import { DRUM_TRACK_TEMPLATE_3101 } from '@mcp-midi-control/akai-mpc/codec/data/drumTrackTemplate3101.js';
+import { drumTrack, drumTrackFile } from '@mcp-midi-control/akai-mpc/codec/drumTrack.js';
+import { KEYGROUP_TRACK_TEMPLATE_3101 } from '@mcp-midi-control/akai-mpc/codec/data/keygroupTrackTemplate3101.js';
+import { dumpsPyJson, nodeAt, parsePyJson, PyFloat, type PyJson, type PyObject } from '@mcp-midi-control/akai-mpc/codec/pyJson.js';
+import { PyRandom } from '@mcp-midi-control/akai-mpc/codec/pyRandom.js';
+import { formatTreeManifest, parseTreeManifest } from '@mcp-midi-control/core/storage/treeBackup.js';
+import { executeBackupDevice, executeListBackups } from '@mcp-midi-control/core/protocol-generic/dispatcher/backupSweep.js';
+import { registerDevice } from '@mcp-midi-control/core/protocol-generic/registry.js';
 import { safeReplaceFile } from '@mcp-midi-control/core/storage/safeReplace.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -291,8 +303,8 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   const byName = (n: string) => mix.tracks.find((t) => t.name === n);
   check('xpj mix: program volume reads as mixer dB (0.5 -> -6 dB, unity -> 0)',
     programVolumeDb(0.707946) === 0 && byName('Kit')?.level_db === -6 && programVolumeDb(0) === '-inf', JSON.stringify(byName('Kit')));
-  check('xpj mix: kind from the type code, pan in -100..100, inserts in slot order, sends name the return',
-    byName('Kit')?.kind === 'drum' && byName('Kit')?.pan === -50 && byName('Kit')?.inserts?.join() === 'EQ,Compressor'
+  check('xpj mix: kind from the type code, pan on the panel scale -50..50, inserts in slot order, sends name the return',
+    byName('Kit')?.kind === 'drum' && byName('Kit')?.pan === -25 &&byName('Kit')?.inserts?.join() === 'EQ,Compressor'
       && byName('Kit')?.sends_to?.join() === 'Return 1');
   check('xpj mix: plugin instrument and preset, mute',
     byName('Lead')?.kind === 'plugin' && byName('Lead')?.instrument === 'Jura' && byName('Lead')?.preset === 'Shimmer' && byName('Lead')?.muted === true);
@@ -491,7 +503,7 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     const saved = await d.writer.applyPreset!(ctx, spec as never, 'Edit Me', { save: true });
     const after = textOf();
     const expectBody = body
-      .replace('"name":"Kit","type":0,"mixable":{"volume":0.707946,"pan":0.5,', `"name":"Kit","type":0,"mixable":{"volume":${String(Number(programVolumeFromDb(-3).toPrecision(9)))},"pan":0.4,`)
+      .replace('"name":"Kit","type":0,"mixable":{"volume":0.707946,"pan":0.5,', `"name":"Kit","type":0,"mixable":{"volume":${String(Number(programVolumeFromDb(-3).toPrecision(9)))},"pan":0.3,`)
       .replace('"name":"Bass","type":1,"mixable":{"volume":0.5,"pan":0.5,"mute":true', '"name":"Bass","type":1,"mixable":{"volume":0.5,"pan":0.5,"mute":false')
       .replace('"name":"02 Verse","bpm":120.0', '"name":"02 Verse A","bpm":98.0')
       .split(outputsStrip('')).join(outputsStrip('').replace('"volume":0.707946', '"volume":1.0'));
@@ -611,6 +623,336 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   } finally {
     if (priorCard === undefined) delete process.env[MPC_CARD_ROOT_ENV]; else process.env[MPC_CARD_ROOT_ENV] = priorCard;
     rmSync(card, { recursive: true, force: true });
+  }
+}
+
+// ── codec: the keygroup track (.xty) ──
+//
+// The track is the unit's own new keygroup track (MPC OS 3.10.1) with a named
+// set of fields written over it. Two checks hold that: the output differs from
+// the template in the listed fields and no others, and the text inside the
+// gzip (header lines + JSON) is pinned by hash. gzip bytes differ between zlib
+// builds, so the text is what is hashed.
+{
+  const cases = JSON.parse(readFileSync('scripts/fixtures/akai-mpc/keygroup-specs.json', 'utf8')) as
+    { id: string; name: string; keygroups: Keygroup[]; options?: Partial<KeygroupProgram> }[];
+  const want: Record<string, string> = {
+    'velocity-two-notes': 'e0dfa1a7341bcfeaecf77e20c9e23f0b57a5cb6dcd89637efc54eca323ce64e5',
+    'cycle-mono-bass': '7b010d9ba7c8e12a03f42a9e05e7534efe73fa6ceb540ae73d4ee78046e25e53',
+    'eight-layers-random': 'cb537b60c894e6bd8b60f61663fcb4d4224bcb9500470f1237d42cabfd2435e3',
+  };
+  const tpl = parsePyJson(KEYGROUP_TRACK_TEMPLATE_3101) as unknown as { track: PyObject; instrument: PyObject; layer: PyObject };
+  const leaf = (v: unknown): boolean => v === null || typeof v !== 'object' || v instanceof PyFloat || Array.isArray(v);
+  // Leaves of `node` that differ from `base`, as dotted paths. A list is one leaf.
+  const changed = (node: unknown, base: unknown, at = '', out: string[] = []): string[] => {
+    if (leaf(node) || leaf(base)) {
+      if (node === undefined || base === undefined || dumpsPyJson(node as PyJson) !== dumpsPyJson(base as PyJson)) out.push(at);
+      return out;
+    }
+    const keys = new Set([...Object.keys(node as object), ...Object.keys(base as object)]);
+    for (const k of keys) changed((node as Record<string, unknown>)[k], (base as Record<string, unknown>)[k], at === '' ? k : `${at}.${k}`, out);
+    return out;
+  };
+  const SOUND_PROGRAM = [
+    'unisonProcessor.voices', 'unisonProcessor.detuneAmount', 'unisonProcessor.stereoSpread',
+    'harmoniserProcessor.voicesData.value1.voiceData.shift', 'harmoniserProcessor.voicesData.value2.voiceData.shift',
+    'harmoniserProcessor.voicesData.value3.voiceData.shift',
+    'synthSection.filterData.value0.filterType', 'synthSection.filterData.value0.filterKeytrack', 'synthSection.filterData.value0.filterVelocity',
+    'synthSection.filterData.value1.filterType', 'synthSection.filterData.value1.filterKeytrack',
+    'synthSection.filterEnvelope.Decay.value0', 'synthSection.filterEnvelope.Sustain.value0', 'synthSection.filterEnvelope.Release.value0',
+    'synthSection.auxEnvelope.Decay.value0', 'synthSection.auxEnvelope.Sustain.value0',
+    'synthSection.ampEnvelope.Attack.value0', 'synthSection.ampEnvelope.Decay.value0',
+    'synthSection.lfoData.value0.lfoPitch', 'synthSection.lfoData.value0.lfoLevel', 'synthSection.lfoData.value0.lfoRate',
+    'synthSection.lfoData.value1.lfoRate', 'synthSection.pitchEnvelopeAmount',
+  ].map((k) => `program.keygroup.${k}`);
+  const TRACK_MAY = new Set(['name', 'program.name', 'program.samples', 'program.drum.instruments', 'program.drum.monophonic', 'program.drum.poliphony',
+    'program.keygroup.numKeygroups', 'program.keygroup.pitchBendPositiveRange', 'program.keygroup.pitchBendNegativeRange',
+    'program.keygroup.synthSection.ampEnvelope.Release.value0', 'arrangementClipMap', 'recordArm', ...SOUND_PROGRAM]);
+  const INSTRUMENT_MAY = new Set(['layersv', 'randomPlaySeed', 'lowNote', 'highNote', 'zonePlayTime', 'polyphony', 'monophonic',
+    'synthSection.ampEnvelope.Release.value0', 'synthSection.ampEnvelope.Attack.value0', 'articulations.value0.articulationDynamics',
+    'synthSection.lfoData.value0.lfoReset']);
+  const LAYER_MAY = new Set(['sampleName', 'sampleFile', 'velocityStart', 'velocityEnd', 'rootNote', 'volume.gainCoefficient', 'volume.controlValue',
+    'volume.law', 'sliceInfo.End', 'sliceInfo.LoopCrossfadeLength', 'sliceIncrementRngSeed']);
+  const outside = (node: unknown, base: unknown, may: Set<string>): string[] => changed(node, base).filter((path) => !may.has(path));
+  const text = (node: PyObject, path: string): string => dumpsPyJson(nodeAt(node, path));
+  for (const c of cases) {
+    const { track, samples } = keygroupTrackFile({ name: c.name, keygroups: c.keygroups, ...(c.options ?? {}) });
+    const got = createHash('sha256').update(trackFileText(track)).digest('hex');
+    check(`xty: ${c.id} is the pinned text`, got === want[c.id], got);
+    const stray = outside(track, tpl.track, TRACK_MAY);
+    for (const ins of nodeAt(track, 'program.drum.instruments') as PyObject[]) {
+      stray.push(...outside(ins, tpl.instrument, INSTRUMENT_MAY).map((x) => `instrument.${x}`));
+      for (const lay of ins.layersv as PyObject[]) stray.push(...outside(lay, tpl.layer, LAYER_MAY).map((x) => `layer.${x}`));
+    }
+    check(`xty: ${c.id} differs from the unit's own track only in the listed fields`, stray.length === 0, [...new Set(stray)].join(', '));
+    const kg = nodeAt(track, 'program.keygroup') as PyObject;
+    check(`xty: ${c.id} is a plain sample player (no unison, filter, pitch LFO or harmoniser shift)`,
+      text(kg, 'unisonProcessor.voices') === '0' && text(kg, 'synthSection.filterData.value0.filterType') === '0'
+      && text(kg, 'synthSection.filterData.value1.filterType') === '0' && text(kg, 'synthSection.lfoData.value0.lfoPitch') === '0.0'
+      && (nodeAt(kg, 'harmoniserProcessor.voicesData.value1') as PyObject)['voiceData.shift'] === 0
+      && (nodeAt(kg, 'harmoniserProcessor.voicesData.value3') as PyObject)['voiceData.shift'] === 0
+      && text(kg, 'synthSection.ampEnvelope.Sustain.value0') === '1.0'
+      && text(kg, 'synthSection.auxEnvelope.Decay.value0') === '0.04724409431219101');
+    const back = parseTrackFile(serializeTrackFile(track));
+    check(`xty: ${c.id} survives a write and a read`,
+      dumpsPyJson(back.track) === dumpsPyJson(track) && back.header.join('/') === 'ACVS/3.10.1.12/SerialisableTrackData/json/Linux');
+    const names = new Set(c.keygroups.flatMap((k) => k.layers.map((l) => l.sample)));
+    check(`xty: ${c.id} pools each sample once`, samples.length === names.size && samples.every((s) => s.path === `${s.name}.wav`), `${samples.length} of ${names.size}`);
+  }
+  const one = (over: Partial<KeygroupProgram> = {}, layer: Partial<KeygroupLayer> = {}): unknown =>
+    keygroupTrack({ name: 'X', keygroups: [{ low: 0, high: 127, layers: [{ sample: 'a', frames: 10, root: 60, ...layer }] }], ...over });
+  const refuses = (fn: () => unknown): boolean => { try { fn(); return false; } catch (e) { return e instanceof RangeError; } };
+  check('xty: refuses what the unit cannot hold',
+    refuses(() => one({ keygroups: [] })) && refuses(() => one({ release: 1.5 })) && refuses(() => one({ polyphony: 0 }))
+    && refuses(() => one({}, { root: 128 })) && refuses(() => one({}, { vel: [90, 10] })) && refuses(() => one({}, { frames: 0 }))
+    && refuses(() => keygroupTrack({ name: 'X', keygroups: [{ low: 61, high: 60, layers: [{ sample: 'a', frames: 1, root: 60 }] }] }))
+    && refuses(() => keygroupTrack({ name: 'X', keygroups: [{ low: 0, high: 1, layers: Array.from({ length: 9 }, () => ({ sample: 'a', frames: 1, root: 60 })) }] })));
+  const proj = keygroupTrack({ name: 'X', keygroups: [{ low: 0, high: 127, layers: [{ sample: 'a', frames: 10, root: 60, file: 'a.wav' }] }] });
+  check('xty: a project track carries no clips, and a layer can name its own file',
+    (proj.track.arrangementClipMap as unknown[]).length === 0 && proj.samples[0].path === 'a.wav');
+  check('xty: envelope knob is the measured 1 ms .. 30 s log scale',
+    Math.abs(envSeconds(0.695424) - 1.3) < 0.005 && Math.abs(envKnob(30) - 1) < 1e-12 && envKnob(0) === 0 && Math.abs(envKnob(envSeconds(0.4)) - 0.4) < 1e-12);
+  check('xty: velocity bands split 1..127 evenly',
+    JSON.stringify(velocityBands(1)) === '[[1,127]]' && JSON.stringify(velocityBands(2)) === '[[1,64],[65,127]]' && JSON.stringify(velocityBands(4)) === '[[1,32],[33,64],[65,95],[96,127]]',
+    JSON.stringify(velocityBands(4)));
+
+  // ── codec: the drum track (.xtd) ──
+  //
+  // Same two holds as the keygroup track: the listed fields and no others, and
+  // pinned text. The descriptions are the `.xpm` writer's fixtures, so one kit
+  // description is shown to give both files.
+  {
+    const dtpl = parsePyJson(DRUM_TRACK_TEMPLATE_3101) as unknown as { track: PyObject; instrument: PyObject; layer: PyObject };
+    const pinned: Record<string, string> = {
+      'velocity-basic': '175f3d03ea00514f7519b6b01b7ea30a9e01e63fcd86f492c73881a1bd428ddd',
+      'cycle-notes-colours': '99d4ed0d8264942560ffb01b4f6309c2caf01223e3d4688483d948e6d0ec0a41',
+      articulation: '1335dcdb5e4edd78305bff93f1ba3bb27ad6413b101b81f05897736c60ad28ac',
+    };
+    const DRUM_TRACK_MAY = new Set(['name', 'program.name', 'program.samples', 'program.drum.instruments', 'arrangementClipMap', 'recordArm']);
+    const PAD_MAY = new Set(['layersv', 'randomPlaySeed', 'zonePlayTime', 'whichMuteGroup', 'monophonic', 'polyphony',
+      'mixable.volume', 'mixable.pan', 'synthSection.velocitySensitivity', 'articulationUseXY',
+      ...[0, 1, 2, 3].flatMap((q) => ['Type', 'Speed', 'Dynamics', 'Stereo', 'SpeedScaling'].map((f) => `articulations.value${q}.articulation${f}`))]);
+    const DRUM_LAYER_MAY = new Set(['sampleName', 'sampleFile', 'velocityStart', 'velocityEnd', 'volume.gainCoefficient', 'volume.controlValue',
+      'sliceInfo.End', 'sliceIncrementRngSeed']);
+    const perPad = /^program\.(padNoteMap\.noteForPad|programPads\.pads)\.value\d+$/;
+    for (const prog of specs.programs) {
+      const pads = toPads(prog.pads);
+      const { track, samples } = drumTrackFile(prog.name, pads);
+      const got = createHash('sha256').update(trackFileText(track)).digest('hex');
+      check(`xtd: ${prog.id} is the pinned text`, got === pinned[prog.id], got);
+      const stray = outside(track, dtpl.track, DRUM_TRACK_MAY).filter((path) => !perPad.test(path));
+      const instruments = nodeAt(track, 'program.drum.instruments') as PyObject[];
+      let untouched = 0;
+      instruments.forEach((ins, k) => {
+        const diff = outside(ins, dtpl.instrument, PAD_MAY).map((x) => `pad.${x}`);
+        for (const lay of ins.layersv as PyObject[]) diff.push(...outside(lay, dtpl.layer, DRUM_LAYER_MAY).map((x) => `layer.${x}`));
+        stray.push(...diff);
+        // A pad the description leaves out is the unit's unused pad, seeds apart.
+        if (!pads.has(k + 1) && changed(ins, dtpl.instrument).every((x) => x === 'layersv' || x === 'randomPlaySeed')
+          && (ins.layersv as PyObject[]).every((lay) => changed(lay, dtpl.layer).every((x) => x === 'sliceIncrementRngSeed'))) untouched++;
+      });
+      check(`xtd: ${prog.id} differs from the unit's own track only in the listed fields`, stray.length === 0, [...new Set(stray)].join(', '));
+      check(`xtd: ${prog.id} has 128 pads of 8 layers, and every pad left out is the unit's unused pad`,
+        instruments.length === 128 && instruments.every((ins) => (ins.layersv as unknown[]).length === 8) && untouched === 128 - pads.size, `${untouched} of ${128 - pads.size}`);
+      const sampled = new Set([...pads.values()].flatMap((pad) => (pad.layers ?? []).map((l) => l.sample)).filter((x) => x !== ''));
+      check(`xtd: ${prog.id} pools each sample once, as <name>.wav`,
+        samples.length === sampled.size && samples.every((x) => x.path === `${x.name}.wav`), `${samples.length} of ${sampled.size}`);
+      const back = parseTrackFile(serializeTrackFile(track));
+      check(`xtd: ${prog.id} survives a write and a read`, dumpsPyJson(back.track) === dumpsPyJson(track));
+    }
+    const basic = specs.programs[0];
+    const basicPads = toPads(basic.pads);
+    const { track } = drumTrack(basic.name, basicPads);
+    const first = [...basicPads.entries()].find(([, pad]) => (pad.layers?.length ?? 0) > 0)!;
+    const ins = (nodeAt(track, 'program.drum.instruments') as PyObject[])[first[0] - 1];
+    const lay = (ins.layersv as PyObject[])[0];
+    check('xtd: a sampled layer names its file, ends on its last frame and keeps the pad loop crossfade (0)',
+      lay.sampleName === first[1].layers![0].sample && lay.sampleFile === `${first[1].layers![0].sample}.wav`
+      && text(lay, 'sliceInfo.End') === String(first[1].layers![0].frames - 1) && text(lay, 'sliceInfo.LoopCrossfadeLength') === '0');
+    check('xtd: a sampled pad is coloured and answers its note; a project track carries no clips',
+      text(track, `program.programPads.pads.value${first[0] - 1}`) !== '0'
+      && text(track, `program.padNoteMap.noteForPad.value${first[0] - 1}`) === String(first[1].note ?? 35 + first[0])
+      && (track.arrangementClipMap as unknown[]).length === 0);
+    const bad = (fn: () => unknown): boolean => { try { fn(); return false; } catch (e) { return e instanceof RangeError; } };
+    check('xtd: refuses what the unit cannot hold',
+      bad(() => drumTrack('', new Map())) && bad(() => drumTrack('x', new Map([[129, {}]])))
+      && bad(() => drumTrack('x', new Map([[1, { note: 40 }], [2, { note: 40 }]])))
+      && bad(() => drumTrack('x', new Map([[1, { layers: Array.from({ length: 9 }, () => ({ sample: 's', frames: 1 })) }]])))
+      && bad(() => drumTrack('x', new Map([[1, { layers: [{ sample: 's', frames: 0 }] }]])))
+      && bad(() => drumTrack('x', new Map([[1, { zonePlay: 5 }]]))) && bad(() => drumTrack('x', new Map([[1, { pan: 2 }]])))
+      && bad(() => drumTrack('x', new Map([[1, { layers: [{ sample: 's', frames: 1, file: 'a.wav' }, { sample: 's', frames: 1, file: 'b.wav' }] }]]))));
+  }
+
+  // Samples named by the convention, laid out as keygroups: same layouts as the reference's.
+  {
+    const files: SampleFile[] = [];
+    for (const note of [36, 43, 48, 60, 61, 72, 96]) for (const v of [1, 2, 3]) for (const rr of [1, 2, 3]) {
+      if (note === 61 && v === 3) continue;
+      const nnn = String(note).padStart(3, '0');
+      if (note < 48) { if (rr === 1) files.push({ name: `Pno_${nnn}_v${v}`, frames: 0 }); } else files.push({ name: `Pno_${nnn}_v${v}_rr${rr}`, frames: 0 });
+    }
+    files.forEach((f, k) => { f.frames = 1000 + k; });
+    const shape = (kgs: readonly Keygroup[]): string => createHash('sha256').update(JSON.stringify(
+      kgs.map((k) => ({ low: k.low, high: k.high, zonePlay: k.zonePlay, layers: k.layers.map((l) => ({ sample: l.sample, frames: l.frames, root: l.root, vel: l.vel })) })))).digest('hex');
+    const layout = (mode: KeygroupMode, extend: number, list: readonly SampleFile[] = files): string => shape(keygroupsFromSamples(list, { mode, extend }).keygroups);
+    check('layout: velocity mode matches the reference', layout('velocity', 0) === 'bae3ee431003014cab5cb6bb65a7941eaa6e94861802dcee27dff2f87fe8f11f', layout('velocity', 0));
+    check('layout: cycle mode matches the reference', layout('cycle', 5) === 'cf35fe6258195e194dd12f503b7a3df1ddd2c32c695329184cc9f850597f56d0', layout('cycle', 5));
+    const twoTakes = files.filter((f) => !f.name.endsWith('_rr3'));
+    check('layout: velcycle mode matches the reference', layout('velcycle', 12, twoTakes) === '7ede3e2b9f5febc0becafca7c21badd9af696dfd400e8413fe54acdd2b3cb498', layout('velcycle', 12, twoTakes));
+    let msg = '';
+    try { layout('velcycle', 0); } catch (e) { msg = (e as Error).message; }
+    check('layout: more takes than a keygroup has layers is refused', /note 48: 9 takes/.test(msg), msg);
+    const mixed = keygroupsFromSamples([{ name: 'Bass_040_V2_RR1', frames: 5, file: 'Bass_040_V2_RR1.wav' }, { name: 'room tone', frames: 9 }, { name: 'Lead_040_v1', frames: 9 }], { prefix: 'bass' });
+    check('layout: other names are reported, not dropped silently; a file keeps its own name',
+      mixed.skipped.join() === 'room tone,Lead_040_v1' && mixed.keygroups.length === 1 && mixed.keygroups[0].layers[0].file === 'Bass_040_V2_RR1.wav'
+      && mixed.keygroups[0].low === 40 && mixed.keygroups[0].high === 40);
+    msg = '';
+    try { keygroupsFromSamples([{ name: 'a_060_v1', frames: 1 }, { name: 'A_060_v1_rr1', frames: 1 }]); } catch (e) { msg = (e as Error).message; }
+    check('layout: two files for the same note, layer and take are refused', /are both note 60/.test(msg), msg);
+    msg = '';
+    try { keygroupsFromSamples([{ name: 'kick', frames: 1 }]); } catch (e) { msg = (e as Error).message; }
+    check('layout: no conforming sample is refused with the convention', /<prefix>_<nnn>_v<k>/.test(msg), msg);
+    check('layout: a note above 127 is not a sample name', parseSampleName('x_128_v1') === undefined && parseSampleName('x_127_v1')?.note === 127);
+  }
+
+  // The two pieces the byte identity rests on, against values printed by Python itself.
+  const draw = (seed: string): number[] => { const r = new PyRandom(seed); return [r.randrange(1, 1_000_000), r.randrange(1, 1_000_000), r.randrange(1, 1_000_000)]; };
+  check('pyRandom: a string seed draws what Python draws',
+    draw('Test Keys Velocity').join() === '808129,795340,81134' && draw('').join() === '476560,624335,216937'
+    && draw('a').join() === '285244,530750,70608' && draw('Ünïcode ✓').join() === '61910,849510,460080', draw('a').join());
+  const py = '[0.30000000000000004,1e-05,1e+16,1.2345678901234568e+17,1.0,-0.0,0.05000000074505806,0.0001,9999000000000000.0,1.5e-07,9223372036854775807,'
+    + '"\\u00e9\\u2713\\u007f\\u0001\\"\\ud83d\\ude00",{"a":0,"b":0.0,"c":[true,null]}]';
+  check('pyJson: floats, big whole numbers and escapes print as Python prints them', dumpsPyJson(parsePyJson(py)) === py, dumpsPyJson(parsePyJson(py)));
+  check('pyJson: a whole number and a float stay different', dumpsPyJson(parsePyJson('{"a":1,"b":1.0}')) === '{"a":1,"b":1.0}');
+  let reorder = '';
+  try { parsePyJson('{"b":1,"0":2}'); } catch (e) { reorder = (e as Error).message; }
+  check('pyJson: a key JavaScript would reorder is refused', /reordered/.test(reorder), reorder);
+}
+
+// ── listing: a project folder beside loose projects is still found ──
+{
+  const card = mkdtempSync(join(tmpdir(), 'mpc-loose-'));
+  try {
+    mkdirSync(join(card, 'Expansions'), { recursive: true });
+    for (const rel of ['Group/A.xpj', 'Group/B.xpj', 'Group/Inner/Inner.xpj']) {
+      mkdirSync(join(card, 'Projects', rel, '..'), { recursive: true });
+      writeFileSync(join(card, 'Projects', rel), '');
+    }
+    const locs = listCardProjects(card).map((p) => p.location);
+    check('listing: loose projects do not hide a project folder beside them',
+      JSON.stringify(locs) === JSON.stringify(['Group/A', 'Group/B', 'Group/Inner']), locs.join(' | '));
+  } finally {
+    rmSync(card, { recursive: true, force: true });
+  }
+}
+
+// ── backup_device: a project is a folder, copied only when it changed ──
+//
+// Run through the real dispatcher (registry, endpoint lock, the duration gate)
+// on a temporary card. `directory` is passed, so the history root is that
+// folder itself, the layout a history started elsewhere can be continued in.
+{
+  const card = mkdtempSync(join(tmpdir(), 'mpc-backup-card-'));
+  const hist = mkdtempSync(join(tmpdir(), 'mpc-backup-hist-'));
+  const priorCard = process.env[MPC_CARD_ROOT_ENV];
+  const put = (rel: string, bytes: Buffer | string): void => {
+    const f = join(card, 'Projects', ...rel.split('/'));
+    mkdirSync(join(f, '..'), { recursive: true });
+    writeFileSync(f, bytes);
+  };
+  const xpj = (name: string): Buffer => gzipSync(Buffer.from(
+    `ACVS\n3.9.1.1\nSerialisableProjectData\njson\nLinux\n{"version":28,"data":{"masterTempo":120.0,"sequences":[{"key":0,"value":{"name":"${name}","bpm":120.0,"lengthBars":4}}],"tracks":[]}}`, 'utf8'));
+  try {
+    mkdirSync(join(card, 'Expansions'), { recursive: true });
+    // A song folder with one project: the whole folder is the unit.
+    put('Songs/Alpha/Alpha.xpj', xpj('A'));
+    put('Songs/Alpha/Alpha_[ProjectData]/kick.wav', Buffer.alloc(3000, 1));
+    put('Songs/Alpha/MIDI/song.json', '{"sections":[]}');
+    // Two projects sharing a folder: each is its .xpj plus its own data folder.
+    put('Shared/One.xpj', xpj('One'));
+    put('Shared/One_[ProjectData]/a.wav', Buffer.alloc(1000, 2));
+    put('Shared/Two.xpj', xpj('Two'));
+    put('Shared/notes.txt', 'belongs to neither unit');
+    // A project directly in Projects/, and one deeper than scan_locations lists.
+    put('Loose.xpj', xpj('Loose'));
+    put('Deep/A/B/Deep.xpj', xpj('Deep'));
+
+    const units = projectUnitsIn(join(card, 'Projects'));
+    const byKey = Object.fromEntries(units.map((u) => [u.key, u.files.map((f) => f.slice(u.base.length + 1).split('\\').join('/'))]));
+    check('backup units: one per project at any depth, keyed folder/name',
+      JSON.stringify(Object.keys(byKey).sort()) === JSON.stringify(['Deep/A/B/Deep', 'Loose', 'Shared/One', 'Shared/Two', 'Songs/Alpha/Alpha']), Object.keys(byKey).join(' | '));
+    check('backup units: a project alone in its folder takes the whole folder',
+      JSON.stringify(byKey['Songs/Alpha/Alpha']) === JSON.stringify(['Alpha.xpj', 'Alpha_[ProjectData]/kick.wav', 'MIDI/song.json']), JSON.stringify(byKey['Songs/Alpha/Alpha']));
+    check('backup units: projects sharing a folder take only their .xpj and data folder',
+      JSON.stringify(byKey['Shared/One']) === JSON.stringify(['One.xpj', 'One_[ProjectData]/a.wav']) && JSON.stringify(byKey['Shared/Two']) === JSON.stringify(['Two.xpj']),
+      `${JSON.stringify(byKey['Shared/One'])} ${JSON.stringify(byKey['Shared/Two'])}`);
+
+    const big = '123456789012345678';
+    const round = parseTreeManifest(formatTreeManifest({ unit: 'k', stamp: 's', files: { 'a b.wav': [5, big, 'ab'] } }));
+    check('manifest: a 18-digit modified time survives a write and a read exactly', round.files['a b.wav'][1] === big && round.files['a b.wav'][0] === 5);
+    check('manifest: reads the reference writer\'s layout',
+      parseTreeManifest('{\n "unit": "k",\n "stamp": "s",\n "files": {\n  "x.xpj": [\n   12,\n   1762300000123456700,\n   "ff"\n  ]\n }\n}').files['x.xpj'][1] === '1762300000123456700');
+
+    process.env[MPC_CARD_ROOT_ENV] = card;
+    registerDevice(MPC_ONE_G2_DESCRIPTOR);
+    const run = (extra: Record<string, unknown> = {}) => executeBackupDevice({ port: 'mpc-one-g2', directory: hist, ...extra });
+
+    const first = await run();
+    check('backup: first run copies every project', first.ok && first.saved === 5 && first.unchanged === 0 && first.failed === 0, `${first.saved}/${first.unchanged}/${first.failed}`);
+    const stamp = readdirSync(join(hist, 'Songs', 'Alpha', 'Alpha')).find((n) => n !== 'latest.json') ?? '';
+    check('backup: the copy is a dated folder holding the whole unit, byte for byte',
+      /^\d{4}-\d\d-\d\d \d{4}$/.test(stamp)
+      && readFileSync(join(hist, 'Songs', 'Alpha', 'Alpha', stamp, 'Alpha_[ProjectData]', 'kick.wav')).equals(Buffer.alloc(3000, 1))
+      && readFileSync(join(hist, 'Songs', 'Alpha', 'Alpha', stamp, 'MIDI', 'song.json'), 'utf8') === '{"sections":[]}', stamp);
+    const latest = parseTreeManifest(readFileSync(join(hist, 'Songs', 'Alpha', 'Alpha', 'latest.json'), 'utf8'));
+    check('backup: latest.json records size, modified time and sha256 per file',
+      latest.unit === 'Songs/Alpha/Alpha' && latest.files['Alpha_[ProjectData]/kick.wav'][0] === 3000
+      && latest.files['Alpha_[ProjectData]/kick.wav'][2] === createHash('sha256').update(Buffer.alloc(3000, 1)).digest('hex'));
+    check('backup: no .partial folder is left behind', !readdirSync(join(hist, 'Songs', 'Alpha', 'Alpha')).some((n) => n.endsWith('.partial')));
+    check('backup: the card was not written', !readdirSync(join(card, 'Projects', 'Songs', 'Alpha')).some((n) => n.includes('latest') || n.includes('partial')));
+
+    const second = await run();
+    check('backup: a second run with nothing changed copies nothing', second.ok && second.saved === 0 && second.unchanged === 5, `${second.saved}/${second.unchanged}`);
+
+    put('Shared/One_[ProjectData]/b.wav', Buffer.alloc(10, 3));
+    // A changed unit needs a new stamp; the stamp is minute-resolution, so the
+    // earlier copy of this unit is moved aside as an older run would be.
+    const oneDir = join(hist, 'Shared', 'One');
+    const oneStamp = readdirSync(oneDir).find((n) => n !== 'latest.json') ?? '';
+    renameSync(join(oneDir, oneStamp), join(oneDir, '2020-01-01 0000'));
+    const third = await run();
+    check('backup: only the project that gained a file is copied again',
+      third.saved === 1 && third.unchanged === 4 && third.items.length === 1 && third.items[0].name === 'One' && third.items[0].reason === 'changed',
+      JSON.stringify(third.items));
+    check('backup: the older copy is kept beside the new one',
+      readdirSync(oneDir).includes('2020-01-01 0000') && readdirSync(oneDir).filter((n) => n !== 'latest.json').length === 2, readdirSync(oneDir).join(' | '));
+
+    const ranged = await executeBackupDevice({ port: 'mpc-one-g2', directory: mkdtempSync(join(tmpdir(), 'mpc-backup-range-')), from: 1, to: 1 });
+    check('backup: from/to narrows to listed projects (position 1 only)', ranged.saved === 1 && ranged.unchanged === 0, `${ranged.saved} ${JSON.stringify(ranged.items.map((i) => i.name))}`);
+
+    // The duration gate quotes by bytes. 60 MB at the declared 7 MB/s is past 5 s.
+    put('Big/Big.xpj', xpj('Big'));
+    put('Big/Big_[ProjectData]/long.wav', Buffer.alloc(60_000_000, 7));
+    let gate = '';
+    try { await run(); } catch (e) { gate = (e as Error).message; }
+    check('backup: a long copy refuses until the user has been quoted it',
+      /60\.0 MB/.test(gate) && /acknowledge_duration/.test(gate) && /Big/.test(gate) && /1 of 6/.test(gate), gate.slice(0, 200));
+    check('backup: the refusal copied nothing', !existsSync(join(hist, 'Big')));
+    const agreed = await run({ acknowledge_duration: true });
+    check('backup: with the acknowledgement it runs', agreed.saved === 1 && agreed.bytes_copied !== undefined && agreed.bytes_copied > 60_000_000, `${agreed.saved} ${agreed.bytes_copied}`);
+
+    let active = '';
+    try { await run({ scope: 'active' }); } catch (e) { active = (e as Error).message; }
+    check('backup: scope "active" refuses (no working buffer to read)', /no working buffer/.test(active), active.slice(0, 120));
+
+    const listed = executeListBackups({ directory: hist, device: 'mpc' });
+    // 5 first copies + One again + Big = 7 index lines; One's first copy was
+    // renamed above, so its line points at nothing and is left out.
+    check('backup: list_backups finds the copies that still exist', listed.total === 6 &&listed.backups.every((b) => b.unit === 'project'), `${listed.total}`);
+  } finally {
+    if (priorCard === undefined) delete process.env[MPC_CARD_ROOT_ENV]; else process.env[MPC_CARD_ROOT_ENV] = priorCard;
+    rmSync(card, { recursive: true, force: true });
+    rmSync(hist, { recursive: true, force: true });
   }
 }
 

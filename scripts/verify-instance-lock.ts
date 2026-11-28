@@ -38,7 +38,13 @@ import {
   pinConnection,
   registerConnector,
   releaseConnection,
+  handOffConnection,
+  resumeConnection,
+  standDownUntil,
+  heldConnectionLabels,
+  STOOD_DOWN,
 } from '../packages/core/src/server-shared/connections.js';
+import { isDirty, markClean } from '../packages/core/src/server-shared/bufferDirty.js';
 import type { MidiConnection } from '../packages/core/src/midi/transport.js';
 
 let failures = 0;
@@ -275,6 +281,47 @@ async function main(): Promise<void> {
     assert(releaseConnection('hold-test') === true && holdCloses === 1 && !fs.existsSync(lockPath('hold-test')),
       'releaseConnection closes the handle and drops the lease explicitly');
     delete process.env.MCP_PORT_IDLE_RELEASE_MS;
+  }
+
+  // ── hand-off + stand-down (reconnect_midi release:true) ──────────────────
+  console.log('\nhand-off and stand-down:');
+  {
+    let closes = 0;
+    const fake = {
+      send: () => undefined, close: () => { closes++; }, onSysEx: () => () => undefined,
+      inputPortName: 'mock', outputPortName: 'mock',
+    } as unknown as MidiConnection;
+    registerConnector('handoff-hold', () => fake, { holdWhileIdle: true });
+    ensureConnection('handoff-hold');
+    markClean('handoff-hold');
+    assert(heldConnectionLabels().includes('handoff-hold'), 'an open device is listed as held by this instance');
+    const r = handOffConnection('handoff-hold');
+    assert(r.closed && r.heldWhileIdle && closes === 1 && !fs.existsSync(lockPath('handoff-hold')),
+      'hand-off closes a holdWhileIdle handle and frees its lease');
+    assert(isDirty('handoff-hold'), 'a released holdWhileIdle buffer counts as edited (this instance is blind to panel edits)');
+    assert(!heldConnectionLabels().includes('handoff-hold'), 'a released device is no longer held');
+
+    markClean('handoff-plain');
+    registerConnector('handoff-plain', () => fake);
+    ensureConnection('handoff-plain');
+    const r2 = handOffConnection('handoff-plain', 60_000);
+    assert(r2.closed && !r2.heldWhileIdle && !isDirty('handoff-plain'), 'a plain device is released without touching its dirty flag');
+    assert(r2.until !== undefined && standDownUntil('handoff-plain') === r2.until, 'stand_down records the until time');
+    let refused = '';
+    try { ensureConnection('handoff-plain'); } catch (e) { refused = (e as Error & { reason?: string }).reason ?? ''; }
+    assert(refused === STOOD_DOWN && !fs.existsSync(lockPath('handoff-plain')), 'a stood-down device refuses to reopen and takes no lease');
+    const t0 = Date.now();
+    await awaitDeviceLease('handoff-plain');
+    assert(Date.now() - t0 < 200, 'awaitDeviceLease does not wait out a stand-down');
+    assert(resumeConnection('handoff-plain') && standDownUntil('handoff-plain') === undefined, 'resume ends the stand-down early');
+    ensureConnection('handoff-plain');
+    assert(fs.existsSync(lockPath('handoff-plain')), 'after resume the device reopens and re-leases');
+    releaseConnection('handoff-plain');
+
+    const r3 = handOffConnection('never-open', 1);
+    await sleep(20);
+    assert(!r3.closed && standDownUntil('never-open') === undefined, 'a stand-down expires on its own');
+    assert(!isDirty('never-open'), 'handing off a device never opened marks nothing dirty');
   }
 
   fs.rmSync(dir, { recursive: true, force: true });

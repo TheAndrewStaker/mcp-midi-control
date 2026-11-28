@@ -8,6 +8,33 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Each released version has one entry here and one corresponding commit. Fixes
 ship as patch releases.
 
+## [Unreleased]
+
+### Added
+- `reconnect_midi` can now let go of a device: `release: true` closes this session's port and
+  frees its lease, so another session or a script can drive the device without quitting this one.
+  This includes the Axe-Fx II, which otherwise keeps its port for the whole session.
+  `stand_down_min` keeps this session off the device for up to 60 minutes, `list_midi_ports` shows
+  it, and a plain `reconnect_midi` ends it early. A released Axe-Fx II cannot hear its own edit
+  broadcast, so that session treats the buffer as edited and asks before switching presets.
+
+- `backup_device` works on the Akai MPC. A project there is a folder (the `.xpj`, its samples and
+  the rest of its song folder), so each backup is a dated copy of that folder, with every file
+  checked against the source by sha256. Only projects that changed since their last copy are
+  copied again, older copies are kept, and the card is never written. A copy that would take more
+  than about five seconds states its size and time first and waits for agreement. `list_backups`
+  lists the copies. Run against a real card of 88 projects.
+- MPC: a project folder that sits beside loose `.xpj` files is now listed by `scan_locations` and
+  readable by `get_preset`. It was skipped before.
+
+### Fixed
+- MPC project pan is now on the unit's own scale, -50 to +50. It was read and written as -100 to
+  +100, so a pan of -30 landed as -15 on the MPC's mixer and a read reported twice the real value.
+
+### Changed
+- `reconnect_midi` with no `port` reconnects only the devices this session has open. It used to
+  open every visible device, which took the port from another session that was using it.
+
 ## [0.10.0] - 2026-11-27
 
 **New tool: `set_channel`.** Switches a placed block to another channel on the

@@ -13,8 +13,8 @@
 | Read (read-only) | 20 |
 | Write (reversible) | 27 |
 | Write (destructive) | 9 |
-| Average description length | 780 chars |
-| Tools over 600 chars | 31 |
+| Average description length | 775 chars |
+| Tools over 600 chars | 30 |
 | Tools over 1000 chars | 8 |
 
 ## All tools
@@ -57,7 +57,7 @@ Working-buffer edits and navigation, reversible by switching presets. Not destru
 | `edit_rig` | Edit Rig | 768 ⚠ | Edit the OpenRig manifest (MCP_RIG_MANIFEST): add/remove a DEVICE, or add/remove/enable/disable a CABLE. |
 | `export_preset` | Export Preset | 984 ⚠ | Back up a preset to a byte-exact file on disk. |
 | `init_patch` | Initialise Patch | 412 | Reset the active patch to factory INIT state. |
-| `reconnect_midi` | Reconnect MIDI | 812 ⚠ | You almost never need this. |
+| `reconnect_midi` | Reconnect MIDI | 531 | Rarely needed: every tool call opens the device itself, and a handle is reopened after 2 ack-less writes. |
 | `send_cc` | Send CC | 602 ⚠ | Send a MIDI Control Change to any CC-responsive device. |
 | `send_chord` | Send Chord | 243 | Play a chord: multiple simultaneous MIDI notes with a shared duration. |
 | `send_clock_continue` | Continue Clock | 201 | Send MIDI Timing Clock Continue (0xFB) to resume a stopped sequencer / drum machine from its current position. |

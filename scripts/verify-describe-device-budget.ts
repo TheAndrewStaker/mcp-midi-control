@@ -268,7 +268,13 @@ const DEVICE_CEILINGS: Readonly<Record<string, number>> = {
   // the misaddressed-frames warning. Do not spend the margin again.
   'axe-fx-gen1': 5_750,
   minifreak: 3_100,
-  'mpc-one-g2': 4_600,
+  // Raised 4,600 -> 4,850 when backup_device shipped on the MPC: one
+  // `card_backup` guidance line (what the call does and when to offer it; the
+  // tool description cannot say this, it is device-agnostic) and the
+  // `backup.unit_label` that makes receipts say "project". The longer first
+  // draft (5,187) was cut to this; the mechanics live in the receipt and the
+  // duration refusal, which are paid only when the tool is called.
+  'mpc-one-g2': 4_850,
 };
 
 /** A device with no ceiling yet gets this, so a NEW device cannot land oversized. */

@@ -235,6 +235,14 @@ export function listBackups(opts: ListBackupsOptions = {}): { directory: string;
       unindexed: true,
     });
   }
+  // An indexed backup below the top level (a folder-unit copy: an MPC project
+  // is `<key>/<stamp>/`) is not seen by the scan above, which reads one level
+  // and only known file types. It is listed when its path still exists.
+  for (const [name, entry] of indexed) {
+    if (onDiskSet.has(name) || !existsSync(entry.file_path)) continue;
+    onDiskSet.add(name);
+    merged.push(entry);
+  }
   if (opts.include_missing) {
     for (const [name, entry] of indexed) {
       if (!onDiskSet.has(name)) merged.push({ ...entry, missing: true });
@@ -276,7 +284,8 @@ export interface ResolvedBackupPolicy extends BackupPolicy {
 
 export function resolveBackupPolicy(descriptor: DeviceDescriptor): ResolvedBackupPolicy {
   const declared = descriptor.capabilities.backup ?? {};
-  const canDumpStored = descriptor.reader.dumpStoredPresetBinary !== undefined;
+  const canDumpStored = descriptor.reader.dumpStoredPresetBinary !== undefined
+    || descriptor.reader.listBackupTrees !== undefined;
   const canDumpActive = descriptor.reader.dumpActivePresetBinary !== undefined;
   const kind = descriptor.transport?.kind ?? 'midi';
 

@@ -52,9 +52,12 @@ export const MPC_ONE_G2_AGENT_GUIDANCE: Readonly<Record<string, string>> = {
     + 'instrument, inserts). Never tell the user to eject the card.',
   card_edits:
     'apply_preset(target_location = project, spec.slots) EDITS, never rebuilds: list only rows to change, '
-    + '{slot: track, block_type: "track", params: {level_db (absolute, -inf..+6), pan (-100..100), mute}} or '
+    + '{slot: track, block_type: "track", params: {level_db (absolute, -inf..+6), pan (-50..50), mute}} or '
     + '{slot: sequence, block_type: "sequence", params: {name, bpm}}. No save_authorized = preview. Writes back up '
     + 'the file and refuse if it changed since read. The unit hears it after the project is reloaded.',
+  card_backup:
+    'backup_device(port), no range: dated, checked copies of the projects that changed since their last copy. '
+    + 'The MPC has no undo, so offer it when the card is connected.',
   what_is_not_here:
     'No MIDI parameter access or program/project transfer; on the card only the track and sequence values above.',
 };

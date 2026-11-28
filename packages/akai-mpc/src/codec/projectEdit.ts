@@ -251,9 +251,10 @@ export function planProjectEdits(
       put('volume', v, `${label}: level ${fmtDb(now)} -> ${fmtDb(want)}`, now === want);
     }
     if (r.pan !== undefined) {
-      if (!(r.pan >= -100 && r.pan <= 100)) throw new RangeError(`${label}: pan ${r.pan} is outside -100..100`);
-      const nowPan = typeof mixable.pan === 'number' ? Math.round((mixable.pan - 0.5) * 200) : 0;
-      put('pan', 0.5 + r.pan / 200, `${label}: pan ${nowPan} -> ${Math.round(r.pan)}`, nowPan === Math.round(r.pan));
+      // Panel units: -50 (hard left) .. +50 (hard right), as the mixer shows.
+      if (!(r.pan >= -50 && r.pan <= 50)) throw new RangeError(`${label}: pan ${r.pan} is outside -50..50 (the MPC's mixer scale: -50 hard left, 0 centre, 50 hard right)`);
+      const nowPan = typeof mixable.pan === 'number' ? Math.round((mixable.pan - 0.5) * 100) : 0;
+      put('pan', 0.5 + r.pan / 100, `${label}: pan ${nowPan} -> ${Math.round(r.pan)}`, nowPan === Math.round(r.pan));
     }
     if (r.mute !== undefined) {
       const nowMute = mixable.mute === true;

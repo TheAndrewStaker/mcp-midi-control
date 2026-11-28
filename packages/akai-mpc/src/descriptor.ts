@@ -40,7 +40,8 @@ import { registerConnector } from '@mcp-midi-control/core/server-shared/connecti
 
 import { MPC_ONE_G2 } from './devices/mpcOneG2.js';
 import type { MpcConfig } from './devices/types.js';
-import { cardProjectPath, findCardProject, listCardProjects, listMpcProjects, readCardProjectFile, resolveMpcCardRoot, resolveMpcRoots, type CardProject } from './storage/card.js';
+import { cardProjectPath, findCardProject, listCardProjects, listMpcProjects, readCardProjectFile, resolveMpcCardRoot, resolveMpcRoots, type CardProject, type MpcRoot } from './storage/card.js';
+import { projectBackupUnits } from './storage/projectTrees.js';
 import { describeTracks, parseXpj, PROGRAM_VOLUME_MAX_DB, summarizeXpj } from './codec/project.js';
 import { editXpj, planProjectEdits, type SequenceEditRequest, type TrackEditRequest } from './codec/projectEdit.js';
 
@@ -214,7 +215,7 @@ const MPC_PROJECT_BLOCKS: Readonly<Record<string, BlockSchema>> = {
         },
         decode: (w): number => w,
       },
-      pan: num('Pan', -100, 100, 'bipolar_percent'),
+      pan: num('Pan', -50, 50, 'bipolar_percent'),
       mute: {
         display_name: 'Mute',
         unit: 'enum',
@@ -287,6 +288,12 @@ function projectsOn(root: string): CardProject[] {
   return roots.some((r) => r.root === root) ? listMpcProjects(roots) : listCardProjects(root);
 }
 
+/** The volumes `projectsOn` reads: every mounted one, or just the named root. */
+function volumesOn(root: string): MpcRoot[] {
+  const roots = resolveMpcRoots();
+  return roots.some((r) => r.root === root) ? roots : [{ root, volume: 'card' }];
+}
+
 export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
   registerConnector(config.id, () => connectMpc(config));
   const label = config.display_name;
@@ -330,6 +337,12 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
       // Card projects are list positions; the reader clamps `to` to the list, so
       // the default is the first page and anything past it is the next page.
       scan_default_range: { from: 1, to: SCAN_MAX_ROWS, rest: `${SCAN_MAX_ROWS + 1} onwards, if the card lists more` },
+      // A project is a folder (the .xpj plus its samples), so a backup is a
+      // dated copy of the folder, changed projects only. The copy is quoted at
+      // core's default rate, which IS this device's slow route (Controller
+      // Mode over USB, about 7 MB/s), so it is not restated here: every field
+      // in this block is paid for in describe_device.
+      backup: { unit_label: 'project' },
       // A sequence number (MIDI), or a project's folder under Projects/ (card).
       preset_location_format: /^(\d{1,3}|[^\0]+)$/,
       pattern_realizers: ['live_stream'],
@@ -350,6 +363,17 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
     // tracks in mpc_project), and apply_preset(target_location) edits them.
     blocks: MPC_PROJECT_BLOCKS,
     reader: {
+      async listBackupTrees(range, ctx) {
+        const root = requireCard(label, ctx);
+        const listed = projectsOn(root);
+        if (range.from === undefined && range.to === undefined) return projectBackupUnits(volumesOn(root), listed);
+        const lo = range.from ?? 1, hi = range.to ?? listed.length;
+        if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 1 || hi < lo) {
+          throw new DispatchError('bad_location', label,
+            `from/to are positions in the project list scan_locations shows (1..${listed.length}); got ${lo}..${hi}.`);
+        }
+        return projectBackupUnits(volumesOn(root), listed, listed.slice(lo - 1, hi));
+      },
       async scanLocations(ctx, from, to): Promise<{ scanned: readonly ScannedLocation[] }> {
         const projects = projectsOn(requireCard(label, ctx));
         const lo = Number(from), hi = Number(to);

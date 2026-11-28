@@ -19,6 +19,7 @@
 
 import type { MidiConnection } from '../midi/transport.js';
 import type { SafeReplaceReceipt } from '../storage/safeReplace.js';
+import type { BackupTreeUnit } from '../storage/treeBackup.js';
 
 // ── Canonical vocabulary ────────────────────────────────────────────
 
@@ -373,6 +374,13 @@ export interface BackupPolicy {
   restore_tool?: string;
   /** One-line caveat about restoring on this device, folded into receipts. */
   restore_note?: string;
+  /**
+   * For a device backed up by file copy (`reader.listBackupTrees`): the copy
+   * rate to QUOTE from, in bytes per second. State the slowest route the
+   * volume is normally reached by (an MPC in Controller Mode over USB is about
+   * 7 MB/s; the same card in a reader is four times that). Default 7,000,000.
+   */
+  bytes_per_second?: number;
 }
 
 // ── Pattern / sequencer-orchestrator surface ───────────────────────
@@ -2225,6 +2233,16 @@ export interface DeviceReader {
    * the dispatcher errors with capability_not_supported.
    */
   dumpStoredPresetBinary?(location: number, ctx: DispatchCtx): Promise<PresetBinaryDump>;
+  /**
+   * Optional. For a STORAGE device whose stored unit is a tree of files that
+   * cannot travel as one byte dump (an MPC project: a `.xpj` plus a data
+   * folder of samples). Returns the units to keep a history of and the files
+   * each one is made of; `backup_device` does the copying (changed units only,
+   * verified, dated: `core/storage/treeBackup.ts`). `from`/`to` narrow to the
+   * positions `scan_locations` lists; both omitted means every unit. A device
+   * implementing this is backed up through it, not `dumpStoredPresetBinary`.
+   */
+  listBackupTrees?(range: { from?: number; to?: number }, ctx: DispatchCtx): Promise<readonly BackupTreeUnit[]>;
   /**
    * Optional. Read the device's named sample/sound directory (Circuit Tracks:
    * the pack's shared 64-slot drum-sample pool). Read-only, bidirectional.

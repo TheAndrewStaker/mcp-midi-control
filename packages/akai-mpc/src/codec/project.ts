@@ -220,7 +220,9 @@ export function describeTracks(file: XpjFile, includeDefaultBuses = false): { tr
     const name = str(t.name) ?? str(program.name) ?? `Track ${i + 1}`;
     const volume = num(mixable?.volume) ?? UNITY;
     const panRaw = num(mixable?.pan);
-    const pan = panRaw !== undefined ? Math.round((panRaw - 0.5) * 200) : 0;
+    // The unit's mixer shows pan as -50..+50 (C at 0.5): a stored 0.35 reads
+    // "-15" on a One G2, MPC OS 3.9.1 (2026-11-27).
+    const pan = panRaw !== undefined ? Math.round((panRaw - 0.5) * 100) : 0;
     const muted = mixable?.mute === true;
     const inserts = insertNames(mixable);
     const sends = Array.isArray(mixable?.sends) ? (mixable!.sends as unknown[]).map((s) => num(s) ?? 0) : [];

@@ -121,9 +121,10 @@ export function listCardProjects(root: string, volume: MpcVolume = 'card'): Card
       add(rel, xpjs[0].slice(0, -4), `${rel}/${xpjs[0]}`);
       return;
     } else if (xpjs.length > 1) {
-      // A folder of loose projects: each file is its own project.
+      // Several loose projects: each file is its own project, and this is a group folder, which can also hold project
+      // folders of its own, so keep going down (seen on a real card: a test
+      // folder with loose projects hid the project folder beside them).
       for (const f of xpjs) add(`${rel}/${f.slice(0, -4)}`, f.slice(0, -4), `${rel}/${f}`);
-      return;
     }
     if (depth >= 2) return;
     let names: string[];

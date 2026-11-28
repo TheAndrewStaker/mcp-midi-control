@@ -25,6 +25,7 @@ import {
     PORT_HELD_ELSEWHERE,
 } from './instanceLock.js';
 import { endpointHolder } from './endpointArbiter.js';
+import { markDirty } from './bufferDirty.js';
 
 /**
  * Max time we wait for the device to echo a WRITE after we send it. The
@@ -168,6 +169,83 @@ export function releaseConnection(label: string): boolean {
     return entry !== undefined;
 }
 
+/** Refusal reason while this instance has stood down from a device. */
+export const STOOD_DOWN = 'stood_down';
+/** Longest stand-down a caller may ask for (ms). */
+export const MAX_STAND_DOWN_MS = 60 * 60_000;
+
+/** label -> epoch ms until which this instance will not reopen the device. */
+const standDowns = new Map<string, number>();
+
+/**
+ * Epoch ms until which this instance stays off `label`, or undefined when it
+ * has not stood down (an expired stand-down is cleared here).
+ */
+export function standDownUntil(label: string): number | undefined {
+    const until = standDowns.get(label);
+    if (until === undefined) return undefined;
+    if (until <= Date.now()) {
+        standDowns.delete(label);
+        return undefined;
+    }
+    return until;
+}
+
+/** End a stand-down early. Returns true when one was in force. */
+export function resumeConnection(label: string): boolean {
+    return standDownUntil(label) !== undefined && standDowns.delete(label);
+}
+
+/** True when this instance currently has `label`'s handle open. */
+export function isConnectionOpen(label: string): boolean {
+    return connections.has(label);
+}
+
+/** Labels whose handle this instance has open, or whose lease it holds. */
+export function heldConnectionLabels(): string[] {
+    return [...new Set([...connections.keys(), ...heldInstanceLocks()])];
+}
+
+/** Forget cached open errors, so the next use re-scans the ports. */
+export function clearConnectionErrors(): void {
+    connectionErrors.clear();
+}
+
+/**
+ * Let go of `label` NOW so another instance or a script can open it: close the
+ * handle and free the lease, including a `holdWhileIdle` device (the Axe-Fx II).
+ * Such a device reports edits only on the open port, so once released this
+ * instance cannot see a front-panel edit: its buffer is marked dirty, and the
+ * buffer-dirty gate then refuses a destructive navigation until the caller
+ * passes 'discard' or 'save_active_first' (the "unknown" fallback in
+ * SAFE-EDIT-WORKFLOW). With `standDownMs` > 0 this instance also refuses to
+ * reopen the device until then (capped at {@link MAX_STAND_DOWN_MS}); no other
+ * instance is asked to do anything.
+ */
+export function handOffConnection(label: string, standDownMs = 0): { closed: boolean; heldWhileIdle: boolean; until?: number } {
+    const heldWhileIdle = holdWhileIdle.has(label);
+    const wasHeld = connections.has(label) || heldInstanceLocks().includes(label);
+    const closed = releaseConnection(label);
+    if (heldWhileIdle && wasHeld) markDirty(label);
+    if (standDownMs > 0) {
+        const until = Date.now() + Math.min(standDownMs, MAX_STAND_DOWN_MS);
+        standDowns.set(label, until);
+        return { closed, heldWhileIdle, until };
+    }
+    return { closed, heldWhileIdle };
+}
+
+function standDownError(label: string, until: number): Error {
+    const at = new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const err = new Error(
+        `This instance has stood down from the "${label}" device until ${at} (reconnect_midi with release:true), `
+        + 'so another session or script can use it. To use it here sooner, call reconnect_midi on it without release. '
+        + `[${STOOD_DOWN}]`,
+    );
+    (err as Error & { reason?: string }).reason = STOOD_DOWN;
+    return err;
+}
+
 /**
  * Keep `label`'s handle open until the returned function is called, for a
  * caller that holds a connection across real time OUTSIDE the endpoint
@@ -221,6 +299,7 @@ function armIdleRelease(label: string): void {
 export async function awaitDeviceLease(label: string): Promise<void> {
     if (process.env.MCP_MOCK_TRANSPORT === '1') return;
     if (connections.has(label) || heldInstanceLocks().includes(label)) return;
+    if (standDownUntil(label) !== undefined) return; // ensureConnection refuses; no point waiting
     await awaitInstanceLeaseRelease(label, portWaitMs());
 }
 
@@ -277,6 +356,8 @@ export function ensureConnection(
     label: string = AM4_LABEL,
     forceReconnect = false,
 ): MidiConnection {
+    const until = standDownUntil(label);
+    if (until !== undefined) throw standDownError(label, until);
     const cached = connections.get(label);
     const counterStale = (cached?.consecutiveTimeouts ?? 0) >= STALE_HANDLE_TIMEOUT_THRESHOLD;
     // R2 handle-health canary (docs/design/connection-canary.md Layer A;
@@ -342,7 +423,8 @@ export function ensureConnection(
         const graceS = Math.round(portIdleReleaseMs() / 1000);
         const policy = holdWhileIdle.has(label)
             ? 'This device keeps its port for the whole session in every instance (it reports edits unsolicited), '
-              + 'so the port frees only when that instance exits: quit that session, or run /mcp reconnect there.'
+              + 'so the port frees only when that instance lets go: ask that session to call reconnect_midi with '
+              + 'release:true (add stand_down_min to keep it off), or quit it.'
             : graceS > 0
                 ? `Ports are released automatically ${graceS} s after an instance's last operation on the device, so this `
                   + 'usually clears itself; if it stays held, that instance is mid-operation. Let it finish, or quit that '

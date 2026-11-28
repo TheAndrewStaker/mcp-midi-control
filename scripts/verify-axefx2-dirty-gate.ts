@@ -180,6 +180,43 @@ async function main(): Promise<void> {
         !isError(r) && !/REFUS/i.test(extractText(r)),
         [`isError=${isError(r)}`, `text: ${extractText(r).slice(0, 160)}`]);
     }
+    // 6. reconnect_midi release:true on the II. The II holds its port all
+    //    session because its dirty signal arrives only on the open port; once
+    //    released, this instance is blind to panel edits, so the buffer must
+    //    count as edited and the next navigation must refuse.
+    {
+      await switchPreset(2, 'discard'); // start from a clean buffer
+      const clean = await switchPreset(3);
+      const rel = await client.callTool({ name: 'reconnect_midi', arguments: { port: 'axe-fx-ii', release: true } });
+      const rt = extractText(rel);
+      const after = await switchPreset(4);
+      record('reconnect_midi release:true on the II frees it and says the buffer now counts as edited',
+        !isError(rel) && /Released/i.test(rt) && /counts as edited/i.test(rt),
+        [`text: ${rt.slice(0, 240)}`]);
+      record('after an II release, switch_preset(warn) REFUSES (blind to panel edits)',
+        !REFUSAL.test(extractText(clean)) && REFUSAL.test(extractText(after)),
+        [`before: ${extractText(clean).slice(0, 100)}`, `after: ${extractText(after).slice(0, 140)}`]);
+    }
+    // 7. stand_down_min: this instance refuses to reopen; a plain reconnect resumes.
+    {
+      const rel = await client.callTool({ name: 'reconnect_midi', arguments: { port: 'axe-fx-ii', release: true, stand_down_min: 5 } });
+      const blocked = await switchPreset(4, 'discard');
+      const ports = await client.callTool({ name: 'list_midi_ports', arguments: {} });
+      const resume = await client.callTool({ name: 'reconnect_midi', arguments: { port: 'axe-fx-ii' } });
+      const back = await switchPreset(4, 'discard');
+      record('stand_down_min: the release reply names the stand-down',
+        /Standing down until/i.test(extractText(rel)), [`text: ${extractText(rel).slice(0, 200)}`]);
+      record('a stood-down device refuses its next call',
+        /stood down/i.test(extractText(blocked)), [`text: ${extractText(blocked).slice(0, 200)}`]);
+      record('list_midi_ports shows the stand-down',
+        /Stood down/.test(extractText(ports)), [`tail: ${extractText(ports).slice(-160)}`]);
+      record('a plain reconnect_midi resumes and the device works again',
+        !isError(resume) && !isError(back) && !/stood down/i.test(extractText(back)),
+        [`resume: ${extractText(resume).slice(0, 120)}`, `back: ${extractText(back).slice(0, 120)}`]);
+      const bad = await client.callTool({ name: 'reconnect_midi', arguments: { port: 'axe-fx-ii', stand_down_min: 5 } });
+      record('stand_down_min without release changes nothing',
+        /needs release:true/.test(extractText(bad)), [`text: ${extractText(bad)}`]);
+    }
     {
       // The AM4 reads a stored name without moving, so it must NOT gain this
       // friction. A gate that fires on the non-navigating device is measuring

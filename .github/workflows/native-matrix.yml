@@ -32,7 +32,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14       # Apple Silicon (darwin-arm64) — the blind-user .mcpb target
+          # Apple Silicon (darwin-arm64), the blind-user .mcpb target. macos-14 was
+          # retired by GitHub (2026-11-27 run: "configuration not supported").
+          - os: macos-15
             label: macos-arm64
           - os: ubuntu-latest  # linux-x64
             label: linux-x64
