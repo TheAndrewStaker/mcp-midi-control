@@ -1050,9 +1050,18 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     check('author_kit: a folder named <prefix>_<nnn>_v<k> is a keygroup', keys.kind === 'keygroup' && keys.assigned === 2 && keys.samples === 4 && /velocity layers/.test(keys.info), keys.info);
     check('author_kit: the keygroup file holds both notes', nodeAt(kg, 'program.keygroup.numKeygroups') === 2);
     const relOf = (file: string): number => envSeconds((nodeAt(parseTrackFile(readFileSync(join(card, ...file.split('/')))).track, 'program.keygroup.synthSection.ampEnvelope.Release.value0') as PyFloat).value);
-    check('author_kit: a keygroup rings on for 0.6 s unless told otherwise', /release 0\.6 s/.test(keys.info) && Math.abs(relOf('Expansions/Test Pack/Bass.xty') - 0.6) < 0.001, `${keys.info} / ${relOf('Expansions/Test Pack/Bass.xty')}`);
+    check('author_kit: a keygroup named Bass takes the stock bass release', /release 0\.087 s \(median of Akai\'s 39 stock Bass keygroups\)/.test(keys.info) && Math.abs(relOf('Expansions/Test Pack/Bass.xty') - 0.087) < 0.001, `${keys.info} / ${relOf('Expansions/Test Pack/Bass.xty')}`);
     const longKeys = await run({ folder: bass, name: 'Bass Long', release: 2 });
-    check('author_kit: release is taken in seconds', /release 2 s/.test(longKeys.info) && Math.abs(relOf('Expansions/Test Pack/Bass Long.xty') - 2) < 0.001, longKeys.info);
+    {
+      const { stockRelease } = await import('@mcp-midi-control/akai-mpc/codec/keygroupFamily.js');
+      const of = (n: string): string => `${stockRelease(n).release}|${stockRelease(n).family ?? '-'}`;
+      check('stock release: Akai\'s Family-Name prefix decides', of('Keys-Grand Piano') === '0.098|keys' && of('Pad-Warm Strings') === '0.661|pad' && of('String-Bass Section') === '0.166|string');
+      check('stock release: a family word in the name is enough', of('Noire Felt Piano') === '0.098|keys' && of('KFL2 Strings Ensemble') === '0.166|string' && of('MODO Bass') === '0.087|bass');
+      check('stock release: an instrument Akai ships none of takes the nearest family and says so',
+        of('Mallet Flux Marimba') === '0.375|pluck' && /nearest stock family to "mallet"/.test(stockRelease('Mallet Flux Marimba').basis) && of('Choir Aahs') === '0.661|pad');
+      check('stock release: a name with no family takes the median of all stock keygroups', of('MCP Keys Tool Test') === '0.098|keys' && of('Test Tones') === '0.107|-');
+    }
+    check('author_kit: release is taken in seconds', /release 2 s \(as asked\)/.test(longKeys.info) && Math.abs(relOf('Expansions/Test Pack/Bass Long.xty') - 2) < 0.001, longKeys.info);
 
     for (const [what, extra, want] of [
       ['a number as the location', { folder: drums, location: 3 }, /folder on the card/],

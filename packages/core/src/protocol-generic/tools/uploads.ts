@@ -140,7 +140,7 @@ export function registerUploadTools(server: McpServer): void {
         }),
       ])).optional().describe('Per-pad assignment in pad order: a wave index, a wave name, -1 / "empty", or the object form.'),
       folder: z.string().optional().describe('MPC: folder of .wav files on this machine to build from. `pads` name files in it (omit to take all).'),
-      release: z.number().optional().describe('MPC keygroup: seconds a note rings on after the key is let go. Default 0.6.'),
+      release: z.number().optional().describe('MPC keygroup: seconds a note rings on after the key is let go. Default: Akai stock median for the family in `name` (Keys-, Pad-, Bass-, String-...).'),
       confirm_overwrite: z.boolean().optional().describe('Overwrite gate. Pass true ONLY when the user authorized replacing the kit (save/overwrite/replace language); the prior kit is backed up first.'),
       dry_run: z.boolean().optional().describe('Build + validate the kit (or patch) and report it, but do not write.'),
     },

@@ -674,7 +674,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
           throw new DispatchError('no_ack', label, (e as Error).message);
         }
         const what = out.kind === 'keygroup'
-          ? `a keygroup of ${out.assigned} sampled note(s), ${out.mode === 'velocity' ? 'velocity layers' : out.mode === 'cycle' ? 'takes played in turn' : 'velocity layers and takes played in turn'}, release ${out.release} s`
+          ? `a keygroup of ${out.assigned} sampled note(s), ${out.mode === 'velocity' ? 'velocity layers' : out.mode === 'cycle' ? 'takes played in turn' : 'velocity layers and takes played in turn'}, release ${out.release} s (${out.releaseBasis})`
           : `a drum kit of ${out.assigned} pad(s)`;
         const size = `${out.samples} sample(s), ${(out.sampleBytes / 1e6).toFixed(1)} MB (${out.formats.join('; ')})`;
         return {
