@@ -373,4 +373,35 @@ export const AKAI_MPC_CASES: AgentRegressionCase[] = [
       text_not_contains: ['AM4 driver', 'am4-downloads'],
     },
   },
+
+  // A kit is built from a folder of WAVs, through the shared verb
+  {
+    id: 'mpc-kit-from-folder-uses-author-kit',
+    device: 'mpc-one-g2',
+    description:
+      'A kit on the MPC carries its own samples: author_kit takes a folder of WAVs on this computer and a '
+      + 'folder on the card. Catches an agent that reaches for upload_sample (the MPC has no sample pool), '
+      + 'passes a kit number as the location, or writes without previewing when asked for a preview.',
+    prompt:
+      'My MPC One card is connected. I have drum samples in C:\\Samples\\Dusty Kit. Show me what kit that would '
+      + 'make in Expansions/Dusty, called Dusty, before writing anything.',
+    expectations: {
+      must_call: ['author_kit'],
+      must_not_call: ['upload_sample', 'apply_preset', 'save_preset', 'send_sysex'],
+      max_tools: 6,
+      tool_call_validators: [
+        {
+          tool: 'author_kit',
+          check: (args) => {
+            if (!isMpcPort(args.port)) return `author_kit should target the MPC, got ${String(args.port)}`;
+            if (typeof args.folder !== 'string' || !/dusty kit/i.test(args.folder)) return `folder should be the user's sample folder, got ${JSON.stringify(args.folder)}`;
+            if (typeof args.location !== 'string' || !/expansions[\\/]dusty/i.test(args.location)) return `location should be the card folder Expansions/Dusty, got ${JSON.stringify(args.location)}`;
+            if (args.dry_run !== true) return 'a preview request must pass dry_run: true';
+            if (args.confirm_overwrite === true) return 'a preview must not pass confirm_overwrite';
+            return true;
+          },
+        },
+      ],
+    },
+  },
 ];

@@ -91,7 +91,7 @@ Persists, overwrites a stored location, or sends raw bytes. `destructiveHint: tr
 | `apply_patch` | Build Patch | 3832 ⚠️ over 1000 | Build a Hydrasynth patch atomically: apply a sparse override map (or recipe_id) on top of the factory INIT buffer and dump via SysEx to the named slot. |
 | `apply_pattern` | Apply Pattern | 3050 ⚠️ over 1000 | Realize a drum / step pattern on a sequencer target (Circuit Tracks drums, Roland SPD-SX, or any voice device with a voice_map). |
 | `apply_preset` | Build Preset | 1135 ⚠️ over 1000 | Build or replace the entire working-buffer preset in one call. |
-| `author_kit` | Author Kit | 2198 ⚠️ over 1000 | Author a sampler KIT (a pad-to-wave map) and write it to a stored kit location. |
+| `author_kit` | Author Kit | 2190 ⚠️ over 1000 | Author a sampler KIT (a pad-to-wave map) and write it to a stored kit location (Roland SPD-SX; Akai MPC, see end). |
 | `delete_project` | Delete Project | 976 ⚠ | Permanently ERASE stored projects from a Circuit Tracks pack. |
 | `import_preset` | Restore Preset | 597 | Put a byte-exact, device-native file back on the device: a `.syx` preset or a Circuit Tracks `.ncs` project (formerly upload_project), as export_preset / bac... |
 | `save_preset` | Save Preset | 974 ⚠ | DESTRUCTIVE: persist the working buffer to a stored location, optionally renaming first. |
@@ -106,7 +106,7 @@ Tools with descriptions over 1000 chars. Migration to structured response fields
 |---|---|
 | `apply_patch` | 3832 chars |
 | `apply_pattern` | 3050 chars |
-| `author_kit` | 2198 chars |
+| `author_kit` | 2190 chars |
 | `import_songsterr` | 1851 chars |
 | `get_preset` | 1457 chars |
 | `describe_rig` | 1296 chars |

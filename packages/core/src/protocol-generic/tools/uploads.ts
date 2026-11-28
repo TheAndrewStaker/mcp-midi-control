@@ -110,13 +110,14 @@ export function registerUploadTools(server: McpServer): void {
     title: 'Author Kit',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description: [
-      'Author a sampler KIT (a pad-to-wave map) and write it to a stored kit location. The sampler-archetype whole-preset write (Roland SPD-SX). The kit IS the preset, addressed by location; no audition buffer, so this writes the device file directly.',
+      'Author a sampler KIT (a pad-to-wave map) and write it to a stored kit location (Roland SPD-SX; Akai MPC, see end). The kit IS the preset, addressed by location; no audition buffer, so this writes the device file directly.',
       '`location` is the kit number (SPD-SX: 1..100). `pads` is the per-pad assignment IN PAD ORDER: each entry is a wave index (number) or a wave name (string, resolved against the pool via list_samples), or -1 / "empty" for an empty pad. SPD-SX pads 1-9 are the main pads, 10-15 external trigger inputs.',
-      'PER-PAD PROPERTIES (object form): instead of a bare wave, pass `{ wave, note?, voice?, mute_group?, dynamics?, sub_wave? }` to set the pad MIDI trigger note (lines up with a Circuit MIDI 1/2 sequence; defaults ascend from 60 by pad order), voice ("poly" = overlapping trails for HAT ROLLS, "mono" = each hit chokes the last), mute_group 0..9 (0=off; same group cuts each other off, e.g. open vs closed hat), and dynamics (velocity to volume). Any object pad switches to the device full-kit format (decoded byte-exact, FX off; device acceptance of a server-authored full kit is community-beta, confirm by ear).',
+      'PER-PAD PROPERTIES (object form): instead of a bare wave, pass `{ wave, note?, voice?, mute_group?, dynamics?, sub_wave? }` to set the pad MIDI trigger note (defaults ascend from 60 by pad order), voice ("poly" = overlapping trails for HAT ROLLS, "mono" = each hit chokes the last), mute_group 0..9 (0=off; same group cuts each other off), and dynamics (velocity to volume). Any object pad switches to the device full-kit format (decoded byte-exact, FX off; device acceptance of a server-authored full kit is community-beta, confirm by ear).',
       'Import the waves first with upload_sample (returns the indices). OVERWRITE GATE: refuses an occupied kit unless `confirm_overwrite: true` (backs the prior kit up first). `dry_run: true` builds + validates + previews without writing.',
       'RE-AUTHORING MERGES over the existing kit: any per-pad field you do NOT name (level, note, mute group, dynamics, voice) and the FX header keep their current values, so swapping one wave cannot flatten a balanced kit. The result reports what it kept and flags any pad whose wave changed under an inherited level (measured for the old sample).',
       'PATCH MODE (surgical note edit): pass `set_notes` ({ "<pad 1-15>": note 0..127 }, e.g. {"7":60}) instead of name+pads to change ONLY notes, touching nothing else. Full kits only: a minimal (Wv-only) kit is refused (a note would force the level-changing format; set those on the device PAD MIDI menu). get_preset shows if a kit is minimal.',
-      'SPD-SX is in WAVE MGR storage mode for this (not AUDIO/MIDI). Power-cycle the unit afterwards to load the new kit. Confirm by ear.',
+      'SPD-SX is in WAVE MGR storage mode for this (not AUDIO/MIDI). Power-cycle the unit afterwards to load the new kit.',
+      'AKAI MPC: pass `folder` and a card folder as `location`; file naming rules are in describe_device.',
     ].join(' '),
     inputSchema: {
       port: z.string().describe(PORT_DESC),
@@ -130,19 +131,21 @@ export function registerUploadTools(server: McpServer): void {
           wave: z.union([z.number().int(), z.string()]).describe('Wave index, wave name, or -1 / "empty".'),
           note: z.number().int().min(0).max(127).optional().describe('MIDI note that triggers this pad. Default: ascending from 60 by pad order.'),
           voice: z.enum(['poly', 'mono']).optional().describe('poly = overlapping trails (hat rolls ring out); mono = each hit chokes the previous. Default poly for a one-shot, mono for a loop.'),
-          loop: z.boolean().optional().describe('LOOP the wave (a groove/bed you play/drum along to) instead of a one-shot hit; plays at its native recorded tempo. Default false. Use for the loop pads in a sample kit (e.g. Roland pack "TEMPLATE=LOOP" pads).'),
+          loop: z.boolean().optional().describe('LOOP the wave (a groove/bed you play/drum along to) instead of a one-shot hit; plays at its native recorded tempo. Default false.'),
           mute_group: z.number().int().min(0).max(9).optional().describe('Mute group 0..9 (0 = off; same-group pads cut each other off, e.g. open vs closed hat).'),
-          level: z.number().int().min(0).max(127).optional().describe('Per-pad volume 0..127 (device WvLevel). Default: the pad\'s current level when re-authoring an existing kit, else 100. Lower it to balance a loud pad (e.g. a hi-hat/baked figure) below the shells without re-baking the wave.'),
+          level: z.number().int().min(0).max(127).optional().describe('Per-pad volume 0..127 (device WvLevel). Default: the pad\'s current level when re-authoring an existing kit, else 100.'),
           dynamics: z.boolean().optional().describe('Velocity scales volume. Default true.'),
           sub_wave: z.union([z.number().int(), z.string()]).optional().describe('Optional second wave layered on the pad.'),
+          role: z.string().optional().describe('MPC: pad colour role (kick, snare, hat, ...).'),
         }),
-      ])).optional().describe('Per-pad assignment in pad order: a wave index (number), a wave name (string), -1 / "empty", or an object { wave, note?, voice?, loop?, mute_group?, level?, dynamics?, sub_wave? } for per-pad MIDI/voice/level properties. Required to BUILD a kit; omit in set_notes patch mode.'),
+      ])).optional().describe('Per-pad assignment in pad order: a wave index, a wave name, -1 / "empty", or the object form. Required to BUILD a kit unless `folder` is given; omit in set_notes patch mode.'),
+      folder: z.string().optional().describe('MPC: folder of .wav files on this machine to build from. `pads` name files in it (omit to take all).'),
       confirm_overwrite: z.boolean().optional().describe('Overwrite gate. Pass true ONLY when the user authorized replacing the kit (save/overwrite/replace language); the prior kit is backed up first. Omitted/false refuses to clobber an occupied kit.'),
       dry_run: z.boolean().optional().describe('Build + validate the kit (or patch) and report it, but do not write.'),
     },
-  }, async ({ port, location, name, pads, set_notes, confirm_overwrite, dry_run }) => {
+  }, async ({ port, location, name, pads, set_notes, folder, confirm_overwrite, dry_run }) => {
     try {
-      return asText(await executeAuthorKit({ port, location, name, pads, set_notes, confirm_overwrite, dry_run }));
+      return asText(await executeAuthorKit({ port, location, name, pads, set_notes, folder, confirm_overwrite, dry_run }));
     } catch (err) {
       return asError(err);
     }

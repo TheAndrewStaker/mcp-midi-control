@@ -22,6 +22,7 @@ import { PyRandom } from '@mcp-midi-control/akai-mpc/codec/pyRandom.js';
 import { formatTreeManifest, parseTreeManifest } from '@mcp-midi-control/core/storage/treeBackup.js';
 import { executeBackupDevice, executeListBackups } from '@mcp-midi-control/core/protocol-generic/dispatcher/backupSweep.js';
 import { registerDevice } from '@mcp-midi-control/core/protocol-generic/registry.js';
+import { executeAuthorKit } from '@mcp-midi-control/core/protocol-generic/dispatcher/uploads.js';
 import { safeReplaceFile } from '@mcp-midi-control/core/storage/safeReplace.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -955,6 +956,121 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     rmSync(hist, { recursive: true, force: true });
   }
 }
+
+// ── author_kit: a folder of WAVs becomes a track file on the card ──────────
+{
+  const card = mkdtempSync(join(tmpdir(), 'mpc-kit-card-'));
+  const src = mkdtempSync(join(tmpdir(), 'mpc-kit-src-'));
+  const hist = mkdtempSync(join(tmpdir(), 'mpc-kit-hist-'));
+  mkdirSync(join(card, 'Projects'));
+  mkdirSync(join(card, 'Expansions'));
+  /** A 16-bit mono WAV of `frames` frames; `junk` puts a chunk ahead of the audio. */
+  const wav = (frames: number, junk = false): Buffer => {
+    const extra = junk ? Buffer.concat([Buffer.from('JUNK'), Buffer.from([5, 0, 0, 0]), Buffer.alloc(6)]) : Buffer.alloc(0);
+    const head = Buffer.alloc(36);
+    head.write('RIFF', 0, 'latin1'); head.writeUInt32LE(36 + extra.length + 8 + frames * 2 - 8, 4); head.write('WAVE', 8, 'latin1');
+    head.write('fmt ', 12, 'latin1'); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+    head.writeUInt32LE(44100, 24); head.writeUInt32LE(88200, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+    const data = Buffer.alloc(8 + frames * 2, 3);
+    data.write('data', 0, 'latin1'); data.writeUInt32LE(frames * 2, 4);
+    return Buffer.concat([head, extra, data]);
+  };
+  const folder = (name: string, files: Record<string, Buffer>): string => {
+    const dir = join(src, name);
+    mkdirSync(dir);
+    for (const [f, b] of Object.entries(files)) writeFileSync(join(dir, f), b);
+    return dir;
+  };
+  const drums = folder('drums', {
+    'Kick_v1.wav': wav(100), 'Kick_v2.wav': wav(200), 'Snare.WAV': wav(300, true),
+    'Hat_rr1.wav': wav(40), 'Hat_rr2.wav': wav(50), 'notes.txt': Buffer.from('x'),
+  });
+  const bass = folder('bass', {
+    'Bass_036_v1.wav': wav(10), 'Bass_036_v2.wav': wav(20), 'Bass_048_v1.wav': wav(30), 'Bass_048_v2.wav': wav(40),
+  });
+  const priorCard = process.env[MPC_CARD_ROOT_ENV];
+  const priorHist = process.env.MCP_MIDI_BACKUP_DIR;
+  try {
+    process.env[MPC_CARD_ROOT_ENV] = card;
+    process.env.MCP_MIDI_BACKUP_DIR = hist;
+    registerDevice(MPC_ONE_G2_DESCRIPTOR);
+    const run = (extra: Record<string, unknown>) => executeAuthorKit({ port: 'mpc-one-g2', location: 'Expansions/Test Pack', name: 'Kit A', ...extra } as Parameters<typeof executeAuthorKit>[0]);
+    const refusal = async (extra: Record<string, unknown>): Promise<string> => {
+      try { await run(extra); } catch (e) { return (e as Error).message; }
+      return '';
+    };
+    const kitFile = join(card, 'Expansions', 'Test Pack', 'Kit A.xtd');
+    const kitData = join(card, 'Expansions', 'Test Pack', 'Kit A_[TrackData]');
+
+    const dry = await run({ folder: drums, dry_run: true });
+    check('author_kit: a dry run reports the kit and writes nothing',
+      dry.dry_run && dry.kind === 'drum' && dry.assigned === 3 && dry.samples === 5 && dry.location === 'Expansions/Test Pack/Kit A.xtd' && !existsSync(join(card, 'Expansions', 'Test Pack')),
+      JSON.stringify(dry).slice(0, 300));
+
+    const made = await run({ folder: drums });
+    check('author_kit: a folder of loose names is a drum kit, one pad per base name', made.ok && !made.dry_run && made.kind === 'drum' && made.assigned === 3 && made.samples === 5, JSON.stringify(made).slice(0, 300));
+    check('author_kit: the samples sit beside the track file under their own names',
+      existsSync(kitFile) && readdirSync(kitData).sort().join() === 'Hat_rr1.wav,Hat_rr2.wav,Kick_v1.wav,Kick_v2.wav,Snare.WAV' && !existsSync(`${kitFile}.partial`));
+    check('author_kit: a copied sample is the source byte for byte', readFileSync(join(kitData, 'Snare.WAV')).equals(readFileSync(join(drums, 'Snare.WAV'))));
+    const kit = parseTrackFile(readFileSync(kitFile)).track;
+    const padOf = (t: PyObject, n: number): PyObject => (nodeAt(t, 'program.drum.instruments') as PyObject[])[n - 1];
+    const layerOf = (t: PyObject, n: number, k: number): PyObject => (nodeAt(padOf(t, n), 'layersv') as PyObject[])[k - 1];
+    check('author_kit: pads follow the names in order (Hat, Kick, Snare)',
+      [1, 2, 3].map((n) => layerOf(kit, n, 1).sampleName).join() === 'Hat_rr1,Kick_v1,Snare' && layerOf(kit, 4, 1).sampleName === '');
+    check('author_kit: _rr takes play in turn, _v layers switch on velocity',
+      padOf(kit, 1).zonePlayTime === 0 && layerOf(kit, 1, 2).sampleName === 'Hat_rr2'
+      && padOf(kit, 2).zonePlayTime === 1 && layerOf(kit, 2, 1).velocityStart === 0 && layerOf(kit, 2, 1).velocityEnd === 64
+      && layerOf(kit, 2, 2).velocityStart === 65 && layerOf(kit, 2, 2).velocityEnd === 127,
+      `${padOf(kit, 1).zonePlayTime} ${layerOf(kit, 2, 1).velocityEnd} ${layerOf(kit, 2, 2).velocityStart}`);
+    check('author_kit: a layer ends on its last frame, read past a chunk ahead of the audio, and names the real file',
+      nodeAt(layerOf(kit, 3, 1), 'sliceInfo.End') === 299 && layerOf(kit, 3, 1).sampleFile === 'Snare.WAV' && nodeAt(layerOf(kit, 2, 2), 'sliceInfo.End') === 199,
+      `${String(nodeAt(layerOf(kit, 3, 1), 'sliceInfo.End'))} ${String(layerOf(kit, 3, 1).sampleFile)}`);
+
+    const again = await refusal({ folder: drums });
+    check('author_kit: an existing kit is refused without confirm_overwrite', /already exists/.test(again) && /confirm_overwrite/.test(again), again.slice(0, 160));
+
+    const picked = await run({
+      folder: drums, confirm_overwrite: true,
+      pads: [{ wave: 'Kick', role: 'kick' }, 'empty', { wave: 'Hat_rr1.wav', mute_group: 1, voice: 'mono', note: 42 }],
+    });
+    const kit2 = parseTrackFile(readFileSync(kitFile)).track;
+    check('author_kit: an overwrite copies the old kit to the backup folder first',
+      picked.backed_up !== undefined && existsSync(join(picked.backed_up, 'Kit A.xtd')) && readdirSync(join(picked.backed_up, 'Kit A_[TrackData]')).length === 5
+      && readdirSync(kitData).sort().join() === 'Hat_rr1.wav,Hat_rr2.wav,Kick_v1.wav,Kick_v2.wav', String(picked.backed_up));
+    check('author_kit: pads asked for by name land in the order asked, with their settings',
+      layerOf(kit2, 1, 1).sampleName === 'Kick_v1' && layerOf(kit2, 2, 1).sampleName === '' && layerOf(kit2, 3, 2).sampleName === 'Hat_rr2'
+      && padOf(kit2, 3).whichMuteGroup === 1 && padOf(kit2, 3).monophonic === true
+      && nodeAt(kit2, 'program.padNoteMap.noteForPad.value2') === 42
+      && nodeAt(kit2, 'program.programPads.pads.value0') === padColour('kick'),
+      `${String(padOf(kit2, 3).whichMuteGroup)} ${String(nodeAt(kit2, 'program.padNoteMap.noteForPad.value2'))}`);
+    check('author_kit: a sample no pad asks for is reported', (picked.skipped ?? []).some((x) => x.startsWith('Snare')), JSON.stringify(picked.skipped));
+
+    const keys = await run({ folder: bass, name: 'Bass' });
+    const kg = parseTrackFile(readFileSync(join(card, 'Expansions', 'Test Pack', 'Bass.xty'))).track;
+    check('author_kit: a folder named <prefix>_<nnn>_v<k> is a keygroup', keys.kind === 'keygroup' && keys.assigned === 2 && keys.samples === 4 && /velocity layers/.test(keys.info), keys.info);
+    check('author_kit: the keygroup file holds both notes', nodeAt(kg, 'program.keygroup.numKeygroups') === 2);
+
+    for (const [what, extra, want] of [
+      ['a number as the location', { folder: drums, location: 3 }, /folder on the card/],
+      ['no folder', { pads: ['Kick'] }, /folder/],
+      ['a wave index', { folder: drums, name: 'B', pads: [2] }, /file name/],
+      ['a location outside the volume', { folder: drums, location: 'Expansions/../../x' }, /not a folder path/],
+      ['a name no file has', { folder: drums, name: 'B', pads: ['Tom'] }, /no sample is named "Tom".*Hat, Kick, Snare/],
+      ['a per-pad level', { folder: drums, name: 'B', pads: [{ wave: 'Kick', level: 90 }] }, /level is not set from here/],
+      ['an unknown role', { folder: drums, name: 'B', pads: [{ wave: 'Kick', role: 'boom' }] }, /role 'boom'/],
+      ['a folder with no WAVs', { folder: join(card, 'Projects'), name: 'B' }, /no \.wav files/],
+    ] as const) {
+      const msg = await refusal(extra);
+      check(`author_kit: ${what} is refused`, want.test(msg), msg.slice(0, 200));
+    }
+    check('author_kit: a refused kit left nothing on the card', !existsSync(join(card, 'Expansions', 'Test Pack', 'B.xtd')) && !existsSync(join(card, 'Expansions', 'Test Pack', 'B_[TrackData]')));
+  } finally {
+    if (priorCard === undefined) delete process.env[MPC_CARD_ROOT_ENV]; else process.env[MPC_CARD_ROOT_ENV] = priorCard;
+    if (priorHist === undefined) delete process.env.MCP_MIDI_BACKUP_DIR; else process.env.MCP_MIDI_BACKUP_DIR = priorHist;
+    for (const d of [card, src, hist]) rmSync(d, { recursive: true, force: true });
+  }
+}
+
 
 if (failures > 0) {
   console.log(`\nverify-akai-mpc: ${failures} failure(s)`);

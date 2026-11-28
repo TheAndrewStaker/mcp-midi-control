@@ -58,8 +58,14 @@ export const MPC_ONE_G2_AGENT_GUIDANCE: Readonly<Record<string, string>> = {
   card_backup:
     'backup_device(port), no range: dated, checked copies of the projects that changed since their last copy. '
     + 'The MPC has no undo, so offer it when the card is connected.',
+  card_kits:
+    'author_kit(location = card folder e.g. "Expansions/My Pack", name, folder = WAVs on this computer) writes a '
+    + 'track file with its samples. Names decide: Kick_v1, Kick_v2 = velocity layers '
+    + '(1 softest); Hat_rr1, Hat_rr2 = takes in turn; other names = one pad each, in name order, or list pads '
+    + '[{wave: name, role, mute_group, voice, note}]. All files Name_036_v1[_rr1] (3-digit MIDI note) = a KEYGROUP. '
+    + 'dry_run previews.',
   what_is_not_here:
-    'No MIDI parameter access or program/project transfer; on the card only the track and sequence values above.',
+    'No MIDI parameter access or project transfer; on the card only the above.',
 };
 
 export const MPC_ONE_G2: MpcConfig = {
@@ -85,6 +91,7 @@ export const MPC_ONE_G2: MpcConfig = {
     + '(port "MPC One USB-C Out 1", 2026-11-12). In Controller Mode the unit ignores it. Pad triggering by '
     + 'GM notes is untested. Card reads parse .xpj files saved on MPC OS 3.7-3.9.1. Card edits splice only '
     + 'the edited values (backup, byte-compared re-read), from fields read off 87 projects and the measured '
-    + 'fader law; an edited project is not yet confirmed loading on the unit.',
+    + 'fader law; an edited project is not yet confirmed loading on the unit. author_kit: its track '
+    + 'writers are confirmed on a One G2 (3.10.1), the tool path is untested.',
   agent_guidance: MPC_ONE_G2_AGENT_GUIDANCE,
 };

@@ -274,7 +274,11 @@ const DEVICE_CEILINGS: Readonly<Record<string, number>> = {
   // `backup.unit_label` that makes receipts say "project". The longer first
   // draft (5,187) was cut to this; the mechanics live in the receipt and the
   // duration refusal, which are paid only when the tool is called.
-  'mpc-one-g2': 4_850,
+  // Re-frozen 2026-11-28 for author_kit on the card: `card_kits` carries the
+  // file naming that decides velocity layers / takes / keygroups, which the
+  // author_kit tool description deliberately does not (tools/list is paid by
+  // every session, this only by one that asks for the MPC).
+  'mpc-one-g2': 5_300,
 };
 
 /** A device with no ceiling yet gets this, so a NEW device cannot land oversized. */

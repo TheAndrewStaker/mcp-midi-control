@@ -121,8 +121,10 @@ export interface AuthorKitArgs {
   location: number | string;
   /** Kit name. Required in BUILD mode (omitted/ignored in set_notes patch mode). */
   name?: string;
-  /** Per-pad assignment in pad order: a wave index, a wave name, or -1 / 'empty'. Required in BUILD mode. */
+  /** Per-pad assignment in pad order: a wave index, a wave name, or -1 / 'empty'. Required in BUILD mode unless `folder` is given. */
   pads?: readonly KitPadAssignment[];
+  /** A folder of WAVs on this computer to build the kit from (a device whose kit carries its own samples). */
+  folder?: string;
   /**
    * PATCH mode: set per-pad notes on the EXISTING kit non-destructively (only the
    * notes change; waves/levels/FX are preserved). Map of pad number (1-based,
@@ -171,20 +173,21 @@ export async function executeAuthorKit(args: AuthorKitArgs): Promise<KitAuthorRe
     throw new DispatchError('capability_not_supported', descriptor.display_name,
       `${descriptor.display_name} has no kit format; author_kit is a sampler-family capability (e.g. Roland SPD-SX).`);
   }
-  if (args.name === undefined || args.pads === undefined) {
+  if (args.name === undefined || (args.pads === undefined && args.folder === undefined)) {
     throw new DispatchError('bad_request', descriptor.display_name,
-      'author_kit: building a kit needs both name and pads (or pass set_notes to patch notes on an existing kit instead).');
+      'author_kit: building a kit needs a name and pads, or a name and a folder of WAVs (or pass set_notes to patch notes on an existing kit instead).');
   }
   // Locals so TS narrowing (the guards above) survives the closure below.
   const authorKit = descriptor.writer.authorKit;
   const kitName = args.name;
-  const pads = args.pads;
+  const pads = args.pads ?? [];
   // Phase B: back-up-then-write is one atomic visit (the design's worked
   // scenario: nothing slips in between the backup and the kit write).
   const result = await withEndpoint(descriptor,
     (ctx) => authorKit(ctx, args.location, kitName, pads, {
       confirmOverwrite: args.confirm_overwrite,
       dryRun: args.dry_run,
+      ...(args.folder !== undefined ? { folder: args.folder } : {}),
     }),
     { opName: 'author_kit' });
   return { ...result, device: descriptor.display_name };

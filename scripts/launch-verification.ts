@@ -1499,6 +1499,11 @@ async function verifyMpc(client: Client, hasMidi: boolean): Promise<void> {
     record('mpc describe_device carries the card guidance', !isError(r) && /scan_locations/.test(t) && /card/i.test(t), t.slice(0, 200));
   }
   {
+    // No folder: refused before anything is read or written, card or no card.
+    const r = await client.callTool({ name: 'author_kit', arguments: { port: 'mpc-one-g2', location: 'Projects/_Tests', name: 'Launch Check', pads: ['Kick'] } });
+    record('mpc author_kit without a folder refuses and says what it needs', isError(r) && /folder|card/i.test(extractText(r)), extractText(r).slice(0, 200));
+  }
+  {
     const r = await client.callTool({ name: 'get_params', arguments: { port: 'mpc-one-g2', queries: [{ block: 'x', name: 'y' }] } });
     record('mpc get_params refuses (no parameter surface over MIDI)', isError(r) || /"ok":\s*false/.test(extractText(r)), extractText(r).slice(0, 160));
   }

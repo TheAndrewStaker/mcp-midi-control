@@ -2571,6 +2571,8 @@ export interface KitPadSpec {
   dynamics?: boolean;
   /** Optional second (sub) wave layered on the pad: index, name, or -1 / 'empty'. */
   sub_wave?: number | string;
+  /** What the pad plays (kick, snare, hat, ...), for a device that colours pads by role (Akai MPC). */
+  role?: string;
 }
 
 export interface KitAuthorOptions {
@@ -2578,12 +2580,18 @@ export interface KitAuthorOptions {
   confirmOverwrite?: boolean;
   /** Build + validate the kit but do not write. */
   dryRun?: boolean;
+  /**
+   * A folder of WAV files on this computer to build the kit FROM, for a device
+   * whose kit carries its own samples instead of pointing into a pool (Akai
+   * MPC). `pads` then name files in it, and may be empty.
+   */
+  folder?: string;
 }
 
 export interface KitAuthorResult {
   ok: boolean;
-  /** Kit location written (device-facing numbering, e.g. 1..100 on SPD-SX). */
-  location: number;
+  /** Kit location written: device-facing numbering (1..100 on SPD-SX), or the kit file's path on a storage volume (Akai MPC). */
+  location: number | string;
   name: string;
   /** Pads that ended up with a wave assigned. */
   assigned: number;
@@ -2593,6 +2601,12 @@ export interface KitAuthorResult {
   dry_run: boolean;
   /** Prior kit backed up before an overwrite (absolute path), when applicable. */
   backed_up?: string;
+  /** What was built, on a device with more than one kit form (Akai MPC: 'drum' or 'keygroup'). */
+  kind?: string;
+  /** Samples copied with the kit, when it carries its own. */
+  samples?: number;
+  /** Files in the source folder the kit does not use, each with the reason. */
+  skipped?: string[];
   /**
    * Set when this MERGED over a kit already at the location instead of building
    * fresh: what it carried over rather than resetting to a default. Fields the

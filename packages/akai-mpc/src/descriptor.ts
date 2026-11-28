@@ -17,6 +17,7 @@
  * stays on USB with a project already in memory.
  */
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type {
   ApplyPresetOptions,
@@ -25,6 +26,9 @@ import type {
   DeviceDescriptor,
   DispatchCtx,
   GetPresetOptions,
+  KitAuthorOptions,
+  KitAuthorResult,
+  KitPadAssignment,
   LocationRef,
   ParamSchema,
   PresetSnapshot,
@@ -34,6 +38,7 @@ import type {
 } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { DispatchError } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { safeReplaceFile, sha256, StorageConflictError } from '@mcp-midi-control/core/storage/safeReplace.js';
+import { defaultBackupDir } from '@mcp-midi-control/core/protocol-generic/dispatcher/backupIndex.js';
 
 import { connect, listMidiPorts, type MidiConnection } from '@mcp-midi-control/core/midi/transport.js';
 import { registerConnector } from '@mcp-midi-control/core/server-shared/connections.js';
@@ -42,6 +47,9 @@ import { MPC_ONE_G2 } from './devices/mpcOneG2.js';
 import type { MpcConfig } from './devices/types.js';
 import { cardProjectPath, findCardProject, listCardProjects, listMpcProjects, readCardProjectFile, resolveMpcCardRoot, resolveMpcRoots, type CardProject, type MpcRoot } from './storage/card.js';
 import { projectBackupUnits } from './storage/projectTrees.js';
+import { authorMpcKit, MpcKitError } from './storage/kitAuthor.js';
+import type { DrumPadRequest } from './codec/drumLayout.js';
+import { ROLE_COLOUR, type PadRole } from './codec/padColour.js';
 import { describeTracks, parseXpj, PROGRAM_VOLUME_MAX_DB, summarizeXpj } from './codec/project.js';
 import { editXpj, planProjectEdits, type SequenceEditRequest, type TrackEditRequest } from './codec/projectEdit.js';
 
@@ -108,6 +116,35 @@ function requireCard(label: string, ctx: DispatchCtx): string {
     );
   }
   return ctx.storage.root;
+}
+
+/** One author_kit pad as the drum layout takes it. Refuses what an MPC pad does not hold from here. */
+function padRequest(label: string, pad: KitPadAssignment, n: number): DrumPadRequest {
+  const sampleOf = (wave: number | string): string | undefined => {
+    if (wave === -1 || (typeof wave === 'string' && wave.trim().toLowerCase() === 'empty')) return undefined;
+    if (typeof wave === 'number') {
+      throw new DispatchError('bad_request', label, `pad ${n}: name the sample by its file name (the MPC has no numbered wave pool), or pass -1 for an empty pad.`);
+    }
+    return wave.trim().replace(/\.wav$/i, '');
+  };
+  if (typeof pad === 'number' || typeof pad === 'string') return { sample: sampleOf(pad) };
+  for (const key of ['loop', 'level', 'sub_wave'] as const) {
+    if (pad[key] !== undefined) {
+      throw new DispatchError('bad_request', label, `pad ${n}: ${key} is not set from here on the ${label}. `
+        + (key === 'sub_wave' ? 'Layer samples by naming them <name>_v1, <name>_v2 (velocity) or <name>_rr1, <name>_rr2 (takes).' : 'Set it on the unit after loading the kit.'));
+    }
+  }
+  if (pad.role !== undefined && !(pad.role in ROLE_COLOUR)) {
+    throw new DispatchError('bad_request', label, `pad ${n}: role '${pad.role}' is not one of ${Object.keys(ROLE_COLOUR).join(', ')}.`);
+  }
+  return {
+    sample: sampleOf(pad.wave),
+    ...(pad.note !== undefined ? { note: pad.note } : {}),
+    ...(pad.voice !== undefined ? { mono: pad.voice === 'mono' } : {}),
+    ...(pad.mute_group !== undefined ? { muteGroup: pad.mute_group } : {}),
+    ...(pad.dynamics !== undefined ? { velocitySensitivity: pad.dynamics ? 1 : 0 } : {}),
+    ...(pad.role !== undefined ? { role: pad.role as PadRole } : {}),
+  };
 }
 
 /** Channel (1..16) from an env var, else the fallback. */
@@ -551,6 +588,56 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
             + 'The MPC plays this once the project is loaded again. If it is open on the MPC now, reload it there '
             + 'before saving on the unit: a save from the unit writes back the copy it has in memory.',
         } as ApplyResult;
+      },
+      // Build a drum kit or a keygroup on the card from a folder of WAVs. The
+      // MPC has no sample pool: a kit is a track file beside a folder of its
+      // own samples, so the pads name files in `folder`, not pool entries.
+      async authorKit(ctx: DispatchCtx, location: LocationRef, name: string, pads: readonly KitPadAssignment[], opts?: KitAuthorOptions): Promise<KitAuthorResult> {
+        const root = requireCard(label, ctx);
+        if (opts?.folder === undefined || opts.folder.trim() === '') {
+          throw new DispatchError('bad_request', label,
+            `${label}: a kit carries its own samples. Pass folder (a folder of .wav files on this computer) and location (the folder on the card to write into, e.g. "Expansions/My Pack").`);
+        }
+        if (typeof location === 'number') {
+          throw new DispatchError('bad_location', label, `${label}: location is a folder on the card (e.g. "Expansions/My Pack"), not a number.`);
+        }
+        const requests = pads.map((pad, i) => padRequest(label, pad, i + 1));
+        let out;
+        try {
+          out = await authorMpcKit({
+            root,
+            location: String(location),
+            name,
+            folder: opts.folder.trim(),
+            pads: requests,
+            confirmOverwrite: opts.confirmOverwrite,
+            dryRun: opts.dryRun,
+            backupRoot: join(defaultBackupDir(), config.id),
+          });
+        } catch (e) {
+          if (e instanceof MpcKitError) throw new DispatchError(e.kind === 'occupied' ? 'bad_request' : e.kind, label, e.message);
+          throw new DispatchError('no_ack', label, (e as Error).message);
+        }
+        const what = out.kind === 'keygroup'
+          ? `a keygroup of ${out.assigned} sampled note(s), ${out.mode === 'velocity' ? 'velocity layers' : out.mode === 'cycle' ? 'takes played in turn' : 'velocity layers and takes played in turn'}`
+          : `a drum kit of ${out.assigned} pad(s)`;
+        const size = `${out.samples} sample(s), ${(out.sampleBytes / 1e6).toFixed(1)} MB (${out.formats.join('; ')})`;
+        return {
+          ok: true,
+          location: out.file,
+          name,
+          assigned: out.assigned,
+          bytes: out.bytes,
+          dry_run: out.dryRun,
+          kind: out.kind,
+          samples: out.samples,
+          ...(out.skipped.length > 0 ? { skipped: out.skipped.slice(0, 40) } : {}),
+          ...(out.backedUp !== undefined ? { backed_up: out.backedUp } : {}),
+          info: (out.dryRun
+            ? `DRY RUN, nothing written: ${out.file} would be ${what}, ${size}.`
+            : `Wrote ${out.file}: ${what}, ${size}. On the MPC: Browser > open that folder > select it > LOAD (replaces the selected track's instrument). Needs MPC OS 3.9 or later. Confirm by ear.`)
+            + (out.skipped.length > 40 ? ` ${out.skipped.length} files were left out; the first 40 are listed.` : ''),
+        };
       },
       // The apply_preset(target_location) gate needs a store; the MPC has none
       // over MIDI, and a card project is edited through apply_preset itself.
