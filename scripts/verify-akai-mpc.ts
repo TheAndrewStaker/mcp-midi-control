@@ -668,10 +668,11 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   ].map((k) => `program.keygroup.${k}`);
   const TRACK_MAY = new Set(['name', 'program.name', 'program.samples', 'program.drum.instruments', 'program.drum.monophonic', 'program.drum.poliphony',
     'program.keygroup.numKeygroups', 'program.keygroup.pitchBendPositiveRange', 'program.keygroup.pitchBendNegativeRange',
-    'program.keygroup.synthSection.ampEnvelope.Release.value0', 'arrangementClipMap', 'recordArm', ...SOUND_PROGRAM]);
+    'program.keygroup.synthSection.ampEnvelope.Release.value0', 'program.keygroup.synthSection.velocitySensitivity', 'program.mixable.volume',
+    'arrangementClipMap', 'recordArm', ...SOUND_PROGRAM]);
   const INSTRUMENT_MAY = new Set(['layersv', 'randomPlaySeed', 'lowNote', 'highNote', 'zonePlayTime', 'polyphony', 'monophonic',
     'synthSection.ampEnvelope.Release.value0', 'synthSection.ampEnvelope.Attack.value0', 'articulations.value0.articulationDynamics',
-    'synthSection.lfoData.value0.lfoReset']);
+    'synthSection.lfoData.value0.lfoReset', 'synthSection.velocitySensitivity']);
   const LAYER_MAY = new Set(['sampleName', 'sampleFile', 'velocityStart', 'velocityEnd', 'rootNote', 'volume.gainCoefficient', 'volume.controlValue',
     'volume.law', 'sliceInfo.End', 'sliceInfo.LoopCrossfadeLength', 'sliceIncrementRngSeed']);
   const outside = (node: unknown, base: unknown, may: Set<string>): string[] => changed(node, base).filter((path) => !may.has(path));
@@ -1204,6 +1205,103 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
       && readFileSync(abs('Projects/_Tests/Net Kit_[TrackData]/Snare.wav')).equals(wav(999)), JSON.stringify(puts[1]?.remove));
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+}
+
+// ── Keygroup leveling: one loudness standard, measured from the kit's own samples ──
+{
+  const { chooseNotes, planLevel, renderPhrase, LEVEL_RATE, VOLUME_UNITY } = await import('@mcp-midi-control/akai-mpc/codec/keygroupLevel.js');
+  const { readWavHead } = await import('@mcp-midi-control/akai-mpc/codec/wavAudio.js');
+  const { levelClass } = await import('@mcp-midi-control/akai-mpc/codec/keygroupFamily.js');
+  const { authorMpcKit } = await import('@mcp-midi-control/akai-mpc/storage/kitAuthor.js');
+
+  const span = (lo: number, hi: number): number[] => Array.from({ length: hi - lo + 1 }, (_x, i) => lo + i);
+  check('level: the phrase is the C major triad nearest middle C that the program maps whole',
+    chooseNotes(span(36, 96), 'harmonic').join() === '60,64,67' && chooseNotes(span(72, 96), 'harmonic').join() === '72,76,79' && chooseNotes(span(24, 50), 'harmonic').join() === '36,40,43');
+  check('level: a bass is measured on C2, or the mapped C nearest it', chooseNotes(span(24, 60), 'bass').join() === '36' && chooseNotes(span(40, 60), 'bass').join() === '48');
+  check('level: with no C that fits, the mapped note nearest the target', chooseNotes([61, 62], 'harmonic').join() === '61' && chooseNotes([37, 38], 'bass').join() === '37');
+  check('level: a name decides bass or harmonic, and a piano gets the piano velocity response',
+    JSON.stringify(levelClass('Bass-Sub')) === '{"role":"bass","piano":false}' && JSON.stringify(levelClass('Noire Felt Piano')) === '{"role":"harmonic","piano":true}'
+    && JSON.stringify(levelClass('Pad-Warm')) === '{"role":"harmonic","piano":false}');
+
+  const work = mkdtempSync(join(tmpdir(), 'mpc-level-'));
+  try {
+    const tone = (hz: number, amp: number, seconds: number, rate: number): number[] =>
+      Array.from({ length: Math.floor(seconds * rate) }, (_x, i) => amp * Math.sin((2 * Math.PI * hz * i) / rate));
+    const header = (format: number, channels: number, rate: number, bits: number, dataBytes: number): Buffer => {
+      const h = Buffer.alloc(44);
+      h.write('RIFF', 0); h.writeUInt32LE(36 + dataBytes, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16);
+      h.writeUInt16LE(format, 20); h.writeUInt16LE(channels, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * channels * bits / 8, 28);
+      h.writeUInt16LE(channels * bits / 8, 32); h.writeUInt16LE(bits, 34); h.write('data', 36); h.writeUInt32LE(dataBytes, 40);
+      return h;
+    };
+    const pcm16 = (x: number[], rate = 44100): Buffer => {
+      const d = Buffer.alloc(x.length * 2);
+      x.forEach((v, i) => d.writeInt16LE(Math.round(v * 32767), i * 2));
+      return Buffer.concat([header(1, 1, rate, 16, d.length), d]);
+    };
+    const pcm24stereo = (x: number[]): Buffer => {
+      const d = Buffer.alloc(x.length * 6);
+      x.forEach((v, i) => { d.writeIntLE(Math.round(v * 8388607), i * 6, 3); d.writeIntLE(Math.round(-v * 8388607), i * 6 + 3, 3); });
+      return Buffer.concat([header(1, 2, 44100, 24, d.length), d]);
+    };
+    const float32 = (x: number[]): Buffer => {
+      const d = Buffer.alloc(x.length * 4);
+      x.forEach((v, i) => d.writeFloatLE(v, i * 4));
+      return Buffer.concat([header(3, 1, 44100, 32, d.length), d]);
+    };
+    const rms = (a: Float64Array): number => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
+    const x = tone(440, 0.5, 0.5, 44100);
+    writeFileSync(join(work, 'a16.wav'), pcm16(x));
+    writeFileSync(join(work, 'a24.wav'), pcm24stereo(x));
+    writeFileSync(join(work, 'af.wav'), float32(x));
+    writeFileSync(join(work, 'a48.wav'), pcm16(tone(440, 0.5, 0.5, 48000), 48000));
+    const want = 0.5 / Math.SQRT2;
+    const h16 = readWavHead(join(work, 'a16.wav'), 2, 44100), h24 = readWavHead(join(work, 'a24.wav'), 2, 44100);
+    const hf = readWavHead(join(work, 'af.wav'), 2, 44100), h48 = readWavHead(join(work, 'a48.wav'), 2, 44100);
+    check('wav audio: 16-bit, 24-bit and float files decode to the same level', [h16, h24, hf].every((h) => Math.abs(rms(h[0]) - want) < 1e-3), [h16, h24, hf].map((h) => rms(h[0])).join(' '));
+    check('wav audio: mono plays on both sides, stereo keeps its sides', h16[1][100] === h16[0][100] && Math.abs(h24[1][100] + h24[0][100]) < 1e-6);
+    check('wav audio: a 48 kHz file comes back at the asked rate and level', Math.abs(h48[0].length - 22050) <= 1 && Math.abs(rms(h48[0]) - want) < 2e-3, `${h48[0].length} ${rms(h48[0])}`);
+    check('wav audio: only the asked span is read', readWavHead(join(work, 'a16.wav'), 0.1, 44100)[0].length === 4410);
+
+    // A keygroup of loud sines: author_kit levels it and writes what it chose.
+    const src = join(work, 'src');
+    mkdirSync(src);
+    for (const midi of [48, 60, 72]) {
+      const hz = 440 * 2 ** ((midi - 69) / 12);
+      writeFileSync(join(src, `Tone_${String(midi).padStart(3, '0')}_v1.wav`), pcm16(tone(hz, 0.25, 2, 44100)));
+      writeFileSync(join(src, `Tone_${String(midi).padStart(3, '0')}_v2.wav`), pcm16(tone(hz, 0.9, 2, 44100)));
+    }
+    const card = join(work, 'card');
+    mkdirSync(card);
+    const made = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Keys-Level Test', folder: src, backupRoot: join(work, 'hist') });
+    const track = parseTrackFile(readFileSync(join(card, 'Expansions', 'L', 'Keys-Level Test.xty'))).track;
+    const lv = made.level;
+    check('level: a keygroup lands on the harmonic standard', lv !== undefined && !lv.capped && Math.abs(lv.v100 + 27.5) < 0.01 && lv.notes.join() === '60,64,67', JSON.stringify(lv));
+    check('level: velocity 64 is put 6 dB under velocity 100, as near as sensitivity allows', lv !== undefined && lv.velocitySensitivity >= 0 && lv.velocitySensitivity <= 1 && Math.abs((lv.v100 - lv.v64) - 6) < 6, JSON.stringify(lv));
+    check('level: the file holds the chosen volume and velocity sensitivity, on the program and every keygroup',
+      lv !== undefined
+      && Math.abs((nodeAt(track, 'program.mixable.volume') as PyFloat).value - lv.volume) < 1e-6
+      && Math.abs((nodeAt(track, 'program.keygroup.synthSection.velocitySensitivity') as PyFloat).value - lv.velocitySensitivity) < 1e-6
+      && (nodeAt(track, 'program.drum.instruments') as PyObject[]).slice(0, 3).every((ins) => Math.abs((nodeAt(ins, 'synthSection.velocitySensitivity') as PyFloat).value - lv.velocitySensitivity) < 1e-6));
+    const quiet = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Keys-Level Test', folder: src, backupRoot: join(work, 'hist'), dryRun: true, confirmOverwrite: true });
+    check('level: the same samples level the same way every time', JSON.stringify(quiet.level) === JSON.stringify(lv));
+    const bass = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Bass-Level Test', folder: src, backupRoot: join(work, 'hist'), dryRun: true });
+    check('level: a bass is leveled on one C against the bass standard', bass.level?.role === 'bass' && bass.level.notes.join() === '48' && Math.abs(bass.level.v100 + 17.5) < 0.01, JSON.stringify(bass.level));
+
+    // The render the plan rests on: unity volume, one layer, is the sample itself.
+    const one = { mixable: { volume: VOLUME_UNITY }, keygroup: { numKeygroups: 1 }, drum: { instruments: [{ lowNote: 0, highNote: 127, zonePlayTime: 1, mixable: { volume: 1 },
+      layersv: [{ sampleName: 'a', sampleFile: 'a.wav', velocityStart: 0, velocityEnd: 127, volume: { gainCoefficient: 1 } }] }] } };
+    const phrase = renderPhrase(one, () => h16, [60], 100);
+    check('level: the phrase strikes once a bar for two bars at the sample\'s own level', phrase[0].length === 5 * LEVEL_RATE && Math.abs(phrase[0][100] - h16[0][100]) < 1e-12
+      && Math.abs(phrase[0][2 * LEVEL_RATE + 100] - h16[0][100]) < 1e-12 && phrase[0][LEVEL_RATE] === 0);
+    const silent = planLevelRefuses(() => planLevel(one, () => [new Float64Array(4410), new Float64Array(4410)], { role: 'harmonic', velocityDropDb: 6 }));
+    check('level: a silent phrase is refused, not leveled', /silent/.test(silent), silent);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  function planLevelRefuses(f: () => unknown): string {
+    try { f(); return ''; } catch (e) { return (e as Error).message; }
   }
 }
 

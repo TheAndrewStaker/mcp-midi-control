@@ -55,6 +55,16 @@ const WORDS: readonly [KeygroupFamily, readonly string[], readonly string[]][] =
   ['synth', ['synth'], []],
 ];
 
+/**
+ * How a keygroup called `name` is leveled: a bass against the bass reference,
+ * everything else against the piano reference; a piano gets the steeper
+ * velocity response official pianos have.
+ */
+export function levelClass(name: string): { role: 'bass' | 'harmonic'; piano: boolean } {
+  const words = name.toLowerCase().split(/[^a-z0-9]+/);
+  return { role: stockRelease(name).family === 'bass' ? 'bass' : 'harmonic', piano: words.includes('piano') || words.includes('pianos') };
+}
+
 export interface StockRelease {
   /** Seconds. */
   release: number;

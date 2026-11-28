@@ -27,9 +27,11 @@ import { sha256File, snapshotTree, treeBackupStamp } from '@mcp-midi-control/cor
 import { drumPadsFromSamples, type DrumPadRequest } from '../codec/drumLayout.js';
 import { drumTrackFile } from '../codec/drumTrack.js';
 import { keygroupsFromSamples, parseSampleName, type KeygroupMode, type SampleFile } from '../codec/keygroupLayout.js';
-import { stockRelease } from '../codec/keygroupFamily.js';
+import { levelClass, stockRelease } from '../codec/keygroupFamily.js';
+import { LEVEL_RATE, planLevel, TARGET_LUFS, VELOCITY_DROP_DB, type LevelPlan, type LevelProgram, type SampleHead } from '../codec/keygroupLevel.js';
+import { readWavHead } from '../codec/wavAudio.js';
 import { envKnob, keygroupTrackFile } from '../codec/keygroupTrack.js';
-import { parseTrackFile, serializeTrackFile, TRACK_DATA_SUFFIX, TRACK_FILE_EXT } from '../codec/trackFile.js';
+import { parseTrackFile, serializeTrackFile, TRACK_DATA_SUFFIX, TRACK_FILE_EXT, trackFileText } from '../codec/trackFile.js';
 import { readWavInfo, type WavInfo } from '../codec/wavInfo.js';
 
 export type MpcKitKind = 'drum' | 'keygroup';
@@ -75,6 +77,10 @@ export interface MpcKitResult {
   release?: number;
   /** Where that release comes from. */
   releaseBasis?: string;
+  /** A keygroup's loudness, set to the standard official MPC instruments read at. */
+  level?: LevelPlan & { targetLufs: number; velocityDropDb: number };
+  /** Why a keygroup was not leveled. */
+  levelSkipped?: string;
   /** One line per distinct audio format among the samples. */
   formats: string[];
 }
@@ -188,6 +194,8 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
   let assigned: number;
   let skipped: string[];
   let mode: KeygroupMode | undefined;
+  let level: MpcKitResult['level'];
+  let levelSkipped: string | undefined;
   const stock = stockRelease(name);
   const release = req.release ?? stock.release;
   if (!(release >= 0.001 && release <= 30)) throw new MpcKitError('bad_request', `release ${req.release} is not a time the MPC holds (0.001 to 30 seconds).`);
@@ -198,7 +206,35 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
     if (kind === 'keygroup') {
       mode = keygroupMode(wavs);
       const layout = keygroupsFromSamples(wavs, { mode });
-      built = keygroupTrackFile({ name, keygroups: layout.keygroups, release: envKnob(release) });
+      const spec = { name, keygroups: layout.keygroups, release: envKnob(release) };
+      built = keygroupTrackFile(spec);
+      // Level it: measure the reference phrase from its own samples, then build again with the volume and
+      // velocity response that put it where official MPC instruments sit.
+      const cls = levelClass(name);
+      const velocityDropDb = cls.piano ? VELOCITY_DROP_DB.piano : VELOCITY_DROP_DB.other;
+      const paths = new Map(built.samples.map((s) => [s.path.toLowerCase(), wavs.find((w) => w.name === s.name)!.path]));
+      const heads = new Map<string, SampleHead>();
+      const head = (file: string): SampleHead => {
+        const key = file.toLowerCase();
+        let h = heads.get(key);
+        if (h === undefined) {
+          const path = paths.get(key);
+          if (path === undefined) throw new RangeError(`sample ${file} is not in the folder`);
+          h = readWavHead(path, 1.76, LEVEL_RATE);
+          heads.set(key, h);
+        }
+        return h;
+      };
+      try {
+        const text = trackFileText(built.track);
+        const program = (JSON.parse(text.slice(text.indexOf('{'))) as { data: { program: LevelProgram } }).data.program;
+        const plan = planLevel(program, head, { role: cls.role, velocityDropDb });
+        level = { ...plan, targetLufs: TARGET_LUFS[cls.role], velocityDropDb };
+        built = keygroupTrackFile({ ...spec, volume: plan.volume, velocitySensitivity: plan.velocitySensitivity });
+      } catch (e) {
+        if (!(e instanceof RangeError || e instanceof SyntaxError)) throw e;
+        levelSkipped = (e as Error).message;
+      }
       assigned = layout.keygroups.length;
       skipped = layout.skipped.map((s) => `${s}: not named <prefix>_<nnn>_v<k>[_rr<j>]`);
     } else {
@@ -231,6 +267,8 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
     dryRun: req.dryRun === true,
     skipped,
     ...(mode !== undefined ? { mode, release, releaseBasis: req.release !== undefined ? 'as asked' : stock.basis } : {}),
+    ...(level !== undefined ? { level } : {}),
+    ...(levelSkipped !== undefined ? { levelSkipped } : {}),
     formats: [...new Set(wavs.filter((w) => copies.some((c) => c.from === w.path)).map((w) => formatLine(w.info)))],
   };
 

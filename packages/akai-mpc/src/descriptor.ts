@@ -676,6 +676,12 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
         const what = out.kind === 'keygroup'
           ? `a keygroup of ${out.assigned} sampled note(s), ${out.mode === 'velocity' ? 'velocity layers' : out.mode === 'cycle' ? 'takes played in turn' : 'velocity layers and takes played in turn'}, release ${out.release} s (${out.releaseBasis})`
           : `a drum kit of ${out.assigned} pad(s)`;
+        const noteName = (n: number): string => `${['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][n % 12]}${Math.floor(n / 12) - 2}`;
+        const leveled = out.level !== undefined
+          ? ` Leveled to the MPC standard: ${out.level.capped ? `${out.level.v100.toFixed(1)} LUFS, short of the ${out.level.targetLufs} target even at full program volume (the samples are quiet)` : `${out.level.targetLufs} LUFS`}`
+            + ` on ${out.level.notes.map(noteName).join(' ')} at velocity 100, velocity 64 ${(out.level.v100 - out.level.v64).toFixed(1)} dB under`
+            + ` (program volume ${out.level.volume}, velocity sensitivity ${out.level.velocitySensitivity}).`
+          : out.levelSkipped !== undefined ? ` Not leveled: ${out.levelSkipped}.` : '';
         const size = `${out.samples} sample(s), ${(out.sampleBytes / 1e6).toFixed(1)} MB (${out.formats.join('; ')})`;
         return {
           ok: true,
@@ -691,6 +697,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
           info: (out.dryRun
             ? `DRY RUN, nothing written: ${out.file} would be ${what}, ${size}.`
             : `Wrote ${out.file}: ${what}, ${size}. On the MPC: Browser > open that folder > select it > LOAD (replaces the selected track's instrument). Needs MPC OS 3.9 or later. Confirm by ear.`)
+            + leveled
             + (out.skipped.length > 40 ? ` ${out.skipped.length} files were left out; the first 40 are listed.` : ''),
         };
       },

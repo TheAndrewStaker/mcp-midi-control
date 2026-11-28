@@ -85,6 +85,10 @@ export interface KeygroupProgram {
   polyphony?: number;
   /** Amp release as the unit's 0..1 knob value (`envKnob(seconds)` converts). Default 0.05. */
   release?: number;
+  /** Program volume, 0..1 (0.707946 is the unit's 0 dB). Default: the unit's own new-track value. */
+  volume?: number;
+  /** How much velocity changes loudness, 0..1. Default: the unit's own value, 1, as stock keygroups have it. */
+  velocitySensitivity?: number;
   /** Pitch-bend range in semitones, both directions. Default 2. */
   pitchBend?: number;
   /** Seeds the drawn seeds. Default: the name. */
@@ -207,6 +211,10 @@ export function keygroupTrack(spec: KeygroupProgram): { track: PyObject; samples
   const mono = spec.mono ?? false;
   const polyphony = whole('polyphony', spec.polyphony ?? 12, 1, 128);
   const bend = whole('pitchBend', spec.pitchBend ?? 2, 0, 48);
+  const volume = spec.volume === undefined ? undefined : sixDecimals(spec.volume);
+  if (volume !== undefined && !(volume >= 0 && volume <= 1)) throw new RangeError(`volume ${spec.volume} is not a program volume in 0..1`);
+  const sensitivity = spec.velocitySensitivity === undefined ? undefined : sixDecimals(spec.velocitySensitivity);
+  if (sensitivity !== undefined && !(sensitivity >= 0 && sensitivity <= 1)) throw new RangeError(`velocitySensitivity ${spec.velocitySensitivity} is not in 0..1`);
 
   const track = clonePyJson(t.track);
   const program = track.program as PyObject;
@@ -220,6 +228,8 @@ export function keygroupTrack(spec: KeygroupProgram): { track: PyObject; samples
   putTyped(program, 'keygroup.pitchBendPositiveRange', bend);
   putTyped(program, 'keygroup.pitchBendNegativeRange', bend);
   putTyped(program, 'keygroup.synthSection.ampEnvelope.Release.value0', release);
+  if (sensitivity !== undefined) putTyped(program, 'keygroup.synthSection.velocitySensitivity', sensitivity);
+  if (volume !== undefined) putTyped(program, 'mixable.volume', volume);
 
   const rng = new PyRandom(spec.seed ?? spec.name);
   const pool = new SamplePool();
@@ -246,6 +256,7 @@ export function keygroupTrack(spec: KeygroupProgram): { track: PyObject; samples
     putTyped(ins, 'polyphony', 0);
     putTyped(ins, 'monophonic', mono);
     putTyped(ins, 'synthSection.ampEnvelope.Release.value0', release);
+    if (sensitivity !== undefined) putTyped(ins, 'synthSection.velocitySensitivity', sensitivity);
     const layers = nodeAt(ins, 'layersv') as PyJson[];
     if (!Array.isArray(layers) || layers.length !== 0) throw new RangeError('the keygroup template should hold no layers');
 

@@ -18,6 +18,8 @@ export interface WavInfo {
   bitsPerSample: number;
   /** 1 = PCM, 3 = IEEE float (an extensible header is resolved to the format it wraps). */
   format: number;
+  /** Where the audio starts in the file, in bytes. */
+  dataOffset: number;
 }
 
 const WAVE_FORMAT_EXTENSIBLE = 0xfffe;
@@ -35,6 +37,7 @@ export function readWavInfo(file: string): WavInfo {
     }
     let fmt: { format: number; channels: number; sampleRate: number; blockAlign: number; bitsPerSample: number } | undefined;
     let dataBytes: number | undefined;
+    let dataOffset = 0;
     const chunk = Buffer.alloc(8);
     let at = 12;
     for (let n = 0; n < MAX_CHUNKS && at + 8 <= size && (fmt === undefined || dataBytes === undefined); n++) {
@@ -50,6 +53,7 @@ export function readWavInfo(file: string): WavInfo {
       } else if (id === 'data') {
         // A streamed file can leave the size 0 or 0xFFFFFFFF: the audio then runs to the end of the file.
         dataBytes = len === 0 || len === 0xffffffff || at + 8 + len > size ? size - (at + 8) : len;
+        dataOffset = at + 8;
       }
       at += 8 + len + (len % 2);
     }
@@ -62,6 +66,7 @@ export function readWavInfo(file: string): WavInfo {
       channels: fmt.channels,
       bitsPerSample: fmt.bitsPerSample,
       format: fmt.format,
+      dataOffset,
     };
   } finally {
     closeSync(fd);
