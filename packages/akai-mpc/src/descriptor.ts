@@ -48,6 +48,7 @@ import type { MpcConfig } from './devices/types.js';
 import { cardProjectPath, findCardProject, listCardProjects, listMpcProjects, readCardProjectFile, resolveMpcCardRoot, resolveMpcRoots, type CardProject, type MpcRoot } from './storage/card.js';
 import { projectBackupUnits } from './storage/projectTrees.js';
 import { authorMpcKit, MpcKitError } from './storage/kitAuthor.js';
+import { isNetRoot, netAuthorKit, netCardLabel, NetCardError, netFetch, netMirror, netProjects, resolveNetCard, sshRemote, type RemoteCard } from './storage/netCard.js';
 import type { DrumPadRequest } from './codec/drumLayout.js';
 import { ROLE_COLOUR, type PadRole } from './codec/padColour.js';
 import { describeTracks, parseXpj, PROGRAM_VOLUME_MAX_DB, summarizeXpj } from './codec/project.js';
@@ -56,7 +57,8 @@ import { editXpj, planProjectEdits, type SequenceEditRequest, type TrackEditRequ
 const CARD_STEPS =
   'Put the MPC in Controller Mode with USB connected (its card and internal drive then mount on this '
   + 'computer), or put its SD card in a reader; the card is recognised by its Projects and Expansions folders. '
-  + 'MCP_MPC_CARD_ROOT can name the drive outright. Return the MPC to standalone for sequence select.';
+  + 'MCP_MPC_CARD_ROOT can name the drive outright. Return the MPC to standalone for sequence select. '
+  + 'Or leave it standalone on the network: with SSH on in its Developer settings (MPC OS 3.10) and MCP_MPC_SSH set to its address, the card is reached there.';
 
 /**
  * Projects listed per scan_locations call. A row is about 90 characters, so 200
@@ -320,9 +322,37 @@ function editRequests(label: string, spec: PresetSpec): { tracks: TrackEditReque
  * volume is listed (card first, then internal storage). A root that was named
  * some other way (a test fixture) is read by itself.
  */
-function projectsOn(root: string): CardProject[] {
+async function projectsOn(label: string, root: string): Promise<CardProject[]> {
+  const net = netOf(root);
+  if (net !== undefined) return overNet(label, () => netProjects(net.remote, net.mirror));
   const roots = resolveMpcRoots();
   return roots.some((r) => r.root === root) ? listMpcProjects(roots) : listCardProjects(root);
+}
+
+/** The card on the network that `root` names, with its local staging folder. Undefined for a mounted drive. */
+function netOf(root: string): { remote: RemoteCard; mirror: string } | undefined {
+  const cfg = isNetRoot(root) ? resolveNetCard() : undefined;
+  if (cfg === undefined) return undefined;
+  const remote = sshRemote(cfg);
+  return { remote, mirror: netMirror(remote.label) };
+}
+
+/** Run a network-card step; an unreachable unit or a missing card becomes the not-mounted refusal. */
+async function overNet<T>(label: string, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (e) {
+    if (e instanceof NetCardError) throw new DispatchError('device_not_mounted', label, e.message);
+    throw e;
+  }
+}
+
+/** The storage root: a mounted card or drive first, else the unit named for SSH. */
+function resolveStorageRoot(): string | undefined {
+  const mounted = resolveMpcCardRoot();
+  if (mounted !== undefined) return mounted;
+  const net = resolveNetCard();
+  return net !== undefined ? netCardLabel(net) : undefined;
 }
 
 /** The volumes `projectsOn` reads: every mounted one, or just the named root. */
@@ -356,7 +386,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
     transport: {
       kind: 'hybrid',
       concurrent: true,
-      resolveRoot: resolveMpcCardRoot,
+      resolveRoot: resolveStorageRoot,
       notMountedHint: `${label}'s card is not mounted on this computer. ${CARD_STEPS}`,
     },
     port_match: config.port_match.map((pattern) => ({ pattern })),
@@ -402,7 +432,11 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
     reader: {
       async listBackupTrees(range, ctx) {
         const root = requireCard(label, ctx);
-        const listed = projectsOn(root);
+        if (isNetRoot(root)) {
+          throw new DispatchError('capability_not_supported', label,
+            `${label}: a backup copies whole project folders, which is not built for a card reached over the network yet. Mount the card on this computer for backup_device (Controller Mode, or a card reader).`);
+        }
+        const listed = await projectsOn(label, root);
         if (range.from === undefined && range.to === undefined) return projectBackupUnits(volumesOn(root), listed);
         const lo = range.from ?? 1, hi = range.to ?? listed.length;
         if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 1 || hi < lo) {
@@ -412,7 +446,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
         return projectBackupUnits(volumesOn(root), listed, listed.slice(lo - 1, hi));
       },
       async scanLocations(ctx, from, to): Promise<{ scanned: readonly ScannedLocation[] }> {
-        const projects = projectsOn(requireCard(label, ctx));
+        const projects = await projectsOn(label, requireCard(label, ctx));
         const lo = Number(from), hi = Number(to);
         if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 1 || hi < 1) {
           throw new DispatchError('bad_location', label,
@@ -438,7 +472,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
             `${label} reports nothing about the project in its memory. Pass a project on the card as location `
             + '(a path from scan_locations, a project name, or its position in that list).');
         }
-        const projects = projectsOn(root);
+        const projects = await projectsOn(label, root);
         const found = findCardProject(projects, options.location);
         if ('candidates' in found) {
           throw new DispatchError('bad_location', label,
@@ -447,6 +481,8 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
         }
         let sum;
         let mix;
+        const net = netOf(root);
+        if (net !== undefined) await overNet(label, () => netFetch(net.remote, net.mirror, `Projects/${found.file}`));
         try {
           const file = readCardProjectFile(root, found);
           sum = summarizeXpj(file);
@@ -529,12 +565,14 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
         if (target === undefined) {
           throw new DispatchError('bad_request', label, `${label}: apply_preset edits a project on the card; pass target_location.`);
         }
-        const found = findCardProject(projectsOn(root), String(target));
+        const found = findCardProject(await projectsOn(label, root), String(target));
         if ('candidates' in found) {
           throw new DispatchError('bad_location', label, `No single project on the mounted MPC storage matches '${target}'. `
             + (found.candidates.length > 0 ? `Projects: ${found.candidates.join('; ')}.` : 'It holds no projects.'));
         }
         const path = cardProjectPath(root, found);
+        const net = netOf(root);
+        if (net !== undefined) await overNet(label, () => netFetch(net.remote, net.mirror, `Projects/${found.file}`));
         const before = readFileSync(path);
         const planned = sha256(before);
         let plan;
@@ -579,6 +617,17 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
         } catch (e) {
           throw new DispatchError(e instanceof StorageConflictError ? 'bad_request' : 'no_ack', label, (e as Error).message);
         }
+        if (net !== undefined) {
+          // The edit above landed in the staging copy. Send it, unless the card's copy moved since it was fetched.
+          const rel = `Projects/${found.file}`;
+          await overNet(label, async () => {
+            const [now] = await net.remote.sha256([rel]);
+            if (now !== planned) {
+              throw new DispatchError('bad_request', label, `${found.file} changed on the MPC while this edit was being made. Nothing was written to the card; run it again.`);
+            }
+            await net.remote.put([{ rel, from: path }]);
+          });
+        }
         return {
           ...base,
           duration_ms: Date.now() - started,
@@ -604,22 +653,28 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
         const requests = pads.map((pad, i) => padRequest(label, pad, i + 1));
         let out;
         try {
-          out = await authorMpcKit({
+          const net = netOf(root);
+          const build = net !== undefined
+            ? (req: Parameters<typeof authorMpcKit>[0]) => netAuthorKit(net.remote, net.mirror, req)
+            : authorMpcKit;
+          out = await build({
             root,
             location: String(location),
             name,
             folder: opts.folder.trim(),
             pads: requests,
+            release: opts.release,
             confirmOverwrite: opts.confirmOverwrite,
             dryRun: opts.dryRun,
             backupRoot: join(defaultBackupDir(), config.id),
           });
         } catch (e) {
           if (e instanceof MpcKitError) throw new DispatchError(e.kind === 'occupied' ? 'bad_request' : e.kind, label, e.message);
+          if (e instanceof NetCardError) throw new DispatchError('device_not_mounted', label, e.message);
           throw new DispatchError('no_ack', label, (e as Error).message);
         }
         const what = out.kind === 'keygroup'
-          ? `a keygroup of ${out.assigned} sampled note(s), ${out.mode === 'velocity' ? 'velocity layers' : out.mode === 'cycle' ? 'takes played in turn' : 'velocity layers and takes played in turn'}`
+          ? `a keygroup of ${out.assigned} sampled note(s), ${out.mode === 'velocity' ? 'velocity layers' : out.mode === 'cycle' ? 'takes played in turn' : 'velocity layers and takes played in turn'}, release ${out.release} s`
           : `a drum kit of ${out.assigned} pad(s)`;
         const size = `${out.samples} sample(s), ${(out.sampleBytes / 1e6).toFixed(1)} MB (${out.formats.join('; ')})`;
         return {

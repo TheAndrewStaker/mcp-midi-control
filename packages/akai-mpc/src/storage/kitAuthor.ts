@@ -27,7 +27,7 @@ import { sha256File, snapshotTree, treeBackupStamp } from '@mcp-midi-control/cor
 import { drumPadsFromSamples, type DrumPadRequest } from '../codec/drumLayout.js';
 import { drumTrackFile } from '../codec/drumTrack.js';
 import { keygroupsFromSamples, parseSampleName, type KeygroupMode, type SampleFile } from '../codec/keygroupLayout.js';
-import { keygroupTrackFile } from '../codec/keygroupTrack.js';
+import { envKnob, keygroupTrackFile } from '../codec/keygroupTrack.js';
 import { parseTrackFile, serializeTrackFile, TRACK_DATA_SUFFIX, TRACK_FILE_EXT } from '../codec/trackFile.js';
 import { readWavInfo, type WavInfo } from '../codec/wavInfo.js';
 
@@ -43,6 +43,8 @@ export interface MpcKitRequest {
   folder: string;
   /** Drum pads asked for by name, in pad order. Absent or empty: the folder decides. */
   pads?: readonly DrumPadRequest[];
+  /** Keygroup amp release in seconds: how long a note rings on after the key is let go. Default 0.6. */
+  release?: number;
   confirmOverwrite?: boolean;
   dryRun?: boolean;
   /** Where the kit being replaced is copied first. */
@@ -68,6 +70,8 @@ export interface MpcKitResult {
   backedUp?: string;
   /** How a keygroup's takes became layers. */
   mode?: KeygroupMode;
+  /** A keygroup's amp release, seconds. */
+  release?: number;
   /** One line per distinct audio format among the samples. */
   formats: string[];
 }
@@ -147,15 +151,31 @@ function keygroupMode(wavs: readonly SourceWav[]): KeygroupMode {
   return notes.every((n) => n.takes <= 8) ? 'velcycle' : 'velocity';
 }
 
-function destination(root: string, location: string): { dir: string; rel: string } {
+/** Where on the volume a kit goes: the absolute folder under `root`, and the same path relative to it. */
+export function destination(root: string, location: string): { dir: string; rel: string } {
   const parts = location.replace(/\\/g, '/').split('/').map((p) => p.trim()).filter((p) => p !== '');
   if (parts.length === 0) throw new MpcKitError('bad_location', 'Name the folder on the MPC volume to write into, for example "Expansions/My Pack".');
   for (const p of parts) {
     if (p === '.' || p === '..' || FORBIDDEN.test(p)) throw new MpcKitError('bad_location', `'${location}' is not a folder path inside the MPC volume.`);
   }
   const dir = resolve(root, ...parts);
-  if (!(dir + sep).startsWith(resolve(root) + sep)) throw new MpcKitError('bad_location', `'${location}' is outside the MPC volume.`);
+  // A drive root resolves with its separator already on the end (D:\), a folder without.
+  const base = resolve(root);
+  if (!(dir + sep).startsWith(base.endsWith(sep) ? base : base + sep)) throw new MpcKitError('bad_location', `'${location}' is outside the MPC volume.`);
   return { dir, rel: parts.join('/') };
+}
+
+/**
+ * A keygroup's release when none is asked for. The MPC's own new keygroup
+ * stops a note dead (1 ms), which suits a synth patch being designed and not a
+ * sampled instrument. 0.6 s is the floor this project's bounced library gives
+ * every sustained instrument, and its most common value.
+ */
+export const DEFAULT_RELEASE_S = 0.6;
+
+/** The refusal for a kit name that is already taken. */
+export function kitOccupied(rel: string, name: string): MpcKitError {
+  return new MpcKitError('occupied', `${rel}/${name} already exists on the MPC volume. Nothing was written. Pick another name, or pass confirm_overwrite when the user asked to replace it (it is copied to the backup folder first).`);
 }
 
 const formatLine = (i: WavInfo): string => `${i.sampleRate} Hz, ${i.bitsPerSample}-bit${i.format === WAV_FLOAT ? ' float' : ''}, ${i.channels === 1 ? 'mono' : i.channels === 2 ? 'stereo' : `${i.channels} channels`}`;
@@ -173,11 +193,16 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
   let assigned: number;
   let skipped: string[];
   let mode: KeygroupMode | undefined;
+  const release = req.release ?? DEFAULT_RELEASE_S;
+  if (!(release >= 0.001 && release <= 30)) throw new MpcKitError('bad_request', `release ${req.release} is not a time the MPC holds (0.001 to 30 seconds).`);
+  if (req.release !== undefined && kind !== 'keygroup') {
+    throw new MpcKitError('bad_request', 'release applies to a keygroup; a drum pad plays its whole sample. Leave it out for a drum kit.');
+  }
   try {
     if (kind === 'keygroup') {
       mode = keygroupMode(wavs);
       const layout = keygroupsFromSamples(wavs, { mode });
-      built = keygroupTrackFile({ name, keygroups: layout.keygroups });
+      built = keygroupTrackFile({ name, keygroups: layout.keygroups, release: envKnob(release) });
       assigned = layout.keygroups.length;
       skipped = layout.skipped.map((s) => `${s}: not named <prefix>_<nnn>_v<k>[_rr<j>]`);
     } else {
@@ -209,7 +234,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
     sampleBytes: copies.reduce((a, c) => a + c.size, 0),
     dryRun: req.dryRun === true,
     skipped,
-    ...(mode !== undefined ? { mode } : {}),
+    ...(mode !== undefined ? { mode, release } : {}),
     formats: [...new Set(wavs.filter((w) => copies.some((c) => c.from === w.path)).map((w) => formatLine(w.info)))],
   };
 
@@ -217,7 +242,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
   const existing = [TRACK_FILE_EXT.drum, TRACK_FILE_EXT.keygroup].map((ext) => join(dir, `${name}${ext}`)).filter((p) => existsSync(p));
   const occupied = existing.length > 0 || existsSync(dataDir);
   if (occupied && req.confirmOverwrite !== true) {
-    throw new MpcKitError('occupied', `${rel}/${name} already exists on the MPC volume. Nothing was written. Pick another name, or pass confirm_overwrite when the user asked to replace it (it is copied to the backup folder first).`);
+    throw kitOccupied(rel, name);
   }
   if (req.dryRun === true) return result;
 

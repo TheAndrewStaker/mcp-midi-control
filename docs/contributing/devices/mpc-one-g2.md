@@ -25,6 +25,7 @@ On USB the MPC is in one of **two modes**, and each does what the other cannot:
 |---|---|---|---|
 | **Standalone** (normal use) | "MPC One USB-C Out 1/2", "In 1/2", "DAW" | yes, on "USB-C Out 1" | no, unless the card is in a reader |
 | **Controller Mode** (the unit shows "Looking for Computer") | "MPC One Public" plus the forwarded DIN jacks | no, the unit plays nothing | yes, the card and internal drive mount over USB |
+| **Standalone, on the network with SSH on** (MPC OS 3.10, Developer settings) | as Standalone | yes | yes, the card in the unit is reached over the network; set `MCP_MPC_SSH` to the MPC's address |
 
 With either volume mounted, this server lists the projects on the SD card and
 on the MPC's internal storage and reads one project's sequences (number, name,
@@ -54,8 +55,10 @@ same OS (Live, Key, X) would be further configs on the same factory
 | `get_preset` track mix (`mpc_project`) | hardware-unverified | New in 0.10.0. Per track: kind, level in dB, pan, mute, instrument and preset, inserts, the returns it feeds, MIDI out. Track kinds come from the program type codes seen across the 87 projects on a One G2 card; the level is the program volume through the fader law measured on the device (40 log10(v / 0.707946), within 0.3 dB on five programs). Return, submix and outputs strips still at their defaults are left out and counted. An outputs strip is flagged when its second copy in the project carries different inserts |
 | `apply_preset` on a card project (track level, pan, mute; sequence name, tempo) | confirmed | New in 0.10.0. Edits only the rows listed and leaves the rest of the project as the unit saved it: the new values are spliced into the project text, so every other byte survives (a parse-and-rewrite fails on all 87 card projects, which keep `.0` on doubles). An outputs strip's second copy gets the same edit. Without `save_authorized` it is a preview. A write backs up the old file (`list_backups`), refuses if the file changed since it was read, and byte-compares the re-read before it replaces the file. In-memory splice checked on all 87 card projects. Edited projects were loaded on a One G2 (MPC OS 3.10.1) three times: the mixer showed the written track levels, the mute and unmute, and the outputs level, and the unit showed the edited sequence name and tempo each time. Pan is on the mixer's own scale, -50 to +50: the first load showed a stored 0.35 as -15, which corrected an earlier -100 to +100 reading here, and a later load showed pans written as -50, -40, +25 and +50 at exactly those values |
 | `backup_device` (projects on the card or internal storage) | confirmed for the card | Run through this server against a real card of 88 projects (30,434 files): it agreed with an existing history on which projects had changed, copied the one new project (35 files, 83 MB) and reported all 88 unchanged on the next run. Internal storage is not yet run. A dated copy of each project folder that changed since its last copy: the `.xpj`, its `_[ProjectData]` samples, and the rest of the folder when the project is alone in it. Every file is checked against the source by sha256 before the copy is published, older copies are kept, and the storage is only read. A copy over about five seconds quotes its size and time and waits. Also exercised on a built card image in `scripts/verify-akai-mpc.ts` |
-| Keygroup velocity sensitivity and release on the card | not implemented | The fields are in every keygroup track (`keygroup.synthSection`), but how their stored values map to what the MPC shows is not measured |
-| `author_kit` (a drum kit or keygroup on the card, from a folder of WAVs) | hardware-unverified through the tool | Writes a track file (`.xtd` drum, `.xty` keygroup) beside a `<name>_[TrackData]` folder of its samples. The track writers are confirmed: a drum track and a keygroup track built by them were loaded on a One G2 (MPC OS 3.10.1), played, and saved back by the unit with every sound field unchanged. Not yet done: a kit written by `author_kit` itself (folder read, file names, copy to the card) loaded on the unit. Samples are copied as they are; an existing kit is refused, or copied to the backup folder first when the overwrite is allowed |
+| Keygroup release from `author_kit` (`release`, seconds) | hardware-unverified | How long a note rings on after the key is let go. Default 0.6 s: the MPC's own new keygroup stops a note dead (1 ms), which a One G2 owner heard as notes cutting out on a keygroup built here. The stored knob value is a log scale from 1 ms to 30 s, measured on a One G2 (a stored 0.695424 shows 1.30 s) |
+| Keygroup velocity sensitivity on the card | not implemented | The field is in every keygroup track (`keygroup.synthSection`), but how its stored value maps to what the MPC shows is not measured |
+| `author_kit` (a drum kit or keygroup on the card, from a folder of WAVs) | confirmed | Writes a track file (`.xtd` drum, `.xty` keygroup) beside a `<name>_[TrackData]` folder of its samples. The track writers are confirmed: a drum track and a keygroup track built by them were loaded on a One G2 (MPC OS 3.10.1), played, and saved back by the unit with every sound field unchanged. A drum kit (velocity layers, cycled takes, a mute group) and a keygroup written by `author_kit` itself in Controller Mode were then loaded on the same unit and played correctly by its owner (2026-11-28). Samples are copied as they are; an existing kit is refused, or copied to the backup folder first when the overwrite is allowed |
+| The card over the network (`MCP_MPC_SSH`) | hardware-unverified | With no card mounted on the computer, `scan_locations`, `get_preset`, `apply_preset` and `author_kit` reach the card in the unit through the computer's own `ssh` client. Files go up into a hidden staging folder on the card, are checksummed there, and only then renamed into place (a kit's track file last). Checked against a folder standing in for the unit; on a One G2 (3.10.1) only the two refusals are confirmed so far (no card while in Controller Mode, unit not answering). `backup_device` is not built for this route |
 | Per-pad level, pan and loop from `author_kit` | not implemented | Set them on the unit after loading |
 | Writing `.xpm` programs, expansions or new projects to the card | not implemented | A drum program writer exists in the codec, byte-identical to its reference, and is not reachable from any tool yet |
 
@@ -91,13 +94,20 @@ if the two disagree.
 Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
 
 - **Pick the mode for the job.** Sequence select and notes need the MPC running
-  standalone. Card and project reads need Controller Mode, or the card in a
-  reader. A verb in the wrong mode refuses and says which mode it needs.
+  standalone. Card and project reads need Controller Mode, the card in a
+  reader, or the network route below. A verb in the wrong mode refuses and says
+  which mode it needs.
 - **Set one Preference.** Preferences > MIDI / Sync > Program Change must be
   **Sequence**, or a Program Change selects a track instead.
 - **Clock.** If the MPC is your clock master, leave Receive off. Audio recording
   is disabled while the MPC follows external clock.
-- **The card.** Reading it needs Controller Mode or the card in a reader. Remove it
+- **The card over the network.** On MPC OS 3.10 the Developer settings have an
+  SSH switch. With it on, set `MCP_MPC_SSH` to the MPC's address (for example
+  `192.168.1.40`; `MCP_MPC_SSH_OPTS` takes extra ssh options separated by `;`).
+  The MPC then stays standalone, card in the unit, and files and MIDI work at
+  the same time. It is used only when no card is mounted on the computer. The
+  MPC's address can change when your router hands out a new one.
+- **The card.** Reading it needs Controller Mode, the card in a reader, or the network route. Remove it
   from the MPC only with the MPC powered down or after its own eject step, and
   use your operating system's safe-removal when taking it out of the reader.
 - **What we will never ask you to do.** No firmware update, no Online Update, no

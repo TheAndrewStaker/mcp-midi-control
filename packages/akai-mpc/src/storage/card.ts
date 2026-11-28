@@ -94,25 +94,33 @@ export interface CardProject {
   volume: MpcVolume;
 }
 
-function xpjsIn(dir: string): string[] {
-  try {
-    return readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.xpj')).sort();
-  } catch {
-    return [];
-  }
+/** What one folder under `Projects/` holds. `rel` is relative to `Projects/`, '' for the top. Undefined: no such folder. */
+export type ProjectDirReader = (rel: string) => { files: string[]; dirs: string[] } | undefined;
+
+function diskReader(base: string): ProjectDirReader {
+  return (rel) => {
+    const dir = rel === '' ? base : join(base, rel);
+    let names: string[];
+    try { names = readdirSync(dir); } catch { return undefined; }
+    const dirs = names.filter((n) => isDir(join(dir, n)));
+    return { files: names.filter((n) => !dirs.includes(n)), dirs };
+  };
 }
 
-/** Every project on the card, sorted by location. */
-export function listCardProjects(root: string, volume: MpcVolume = 'card'): CardProject[] {
-  const base = join(root, PROJECTS_DIR);
+/**
+ * Every project on the card, sorted by location. `read` lists the folders; it
+ * defaults to the mounted volume at `root`, and a card reached over the
+ * network supplies its own.
+ */
+export function listCardProjects(root: string, volume: MpcVolume = 'card', read: ProjectDirReader = diskReader(join(root, PROJECTS_DIR))): CardProject[] {
   const out: CardProject[] = [];
   const prefix = volume === 'internal' ? INTERNAL_PREFIX : '';
   const add = (location: string, name: string, file: string): void => {
     out.push({ location: `${prefix}${location}`, name, file, root, volume });
   };
   const visit = (rel: string, depth: number): void => {
-    const dir = rel === '' ? base : join(base, rel);
-    const xpjs = xpjsIn(dir);
+    const here = read(rel);
+    const xpjs = (here?.files ?? []).filter((f) => f.toLowerCase().endsWith('.xpj')).sort();
     if (rel === '') {
       // Projects saved straight into Projects/ (the MPC's default on its
       // internal storage). The group folders beside them are still walked.
@@ -126,14 +134,11 @@ export function listCardProjects(root: string, volume: MpcVolume = 'card'): Card
       // folder with loose projects hid the project folder beside them).
       for (const f of xpjs) add(`${rel}/${f.slice(0, -4)}`, f.slice(0, -4), `${rel}/${f}`);
     }
-    if (depth >= 2) return;
-    let names: string[];
-    try { names = readdirSync(dir).sort(); } catch { return; }
-    for (const name of names) {
+    if (depth >= 2 || here === undefined) return;
+    for (const name of [...here.dirs].sort()) {
       // A project keeps its samples in "<name>_[ProjectData]"; that is content, not a project.
       if (name.startsWith('.') || name.endsWith('_[ProjectData]')) continue;
-      const next = rel === '' ? name : `${rel}/${name}`;
-      if (isDir(join(base, next))) visit(next, depth + 1);
+      visit(rel === '' ? name : `${rel}/${name}`, depth + 1);
     }
   };
   visit('', 0);

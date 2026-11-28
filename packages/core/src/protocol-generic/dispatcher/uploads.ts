@@ -125,6 +125,8 @@ export interface AuthorKitArgs {
   pads?: readonly KitPadAssignment[];
   /** A folder of WAVs on this computer to build the kit from (a device whose kit carries its own samples). */
   folder?: string;
+  /** Release time in seconds (a sampled instrument built from `folder`). */
+  release?: number;
   /**
    * PATCH mode: set per-pad notes on the EXISTING kit non-destructively (only the
    * notes change; waves/levels/FX are preserved). Map of pad number (1-based,
@@ -188,6 +190,7 @@ export async function executeAuthorKit(args: AuthorKitArgs): Promise<KitAuthorRe
       confirmOverwrite: args.confirm_overwrite,
       dryRun: args.dry_run,
       ...(args.folder !== undefined ? { folder: args.folder } : {}),
+      ...(args.release !== undefined ? { release: args.release } : {}),
     }),
     { opName: 'author_kit' });
   return { ...result, device: descriptor.display_name };

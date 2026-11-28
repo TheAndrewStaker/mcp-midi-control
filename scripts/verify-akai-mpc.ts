@@ -1049,6 +1049,10 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     const kg = parseTrackFile(readFileSync(join(card, 'Expansions', 'Test Pack', 'Bass.xty'))).track;
     check('author_kit: a folder named <prefix>_<nnn>_v<k> is a keygroup', keys.kind === 'keygroup' && keys.assigned === 2 && keys.samples === 4 && /velocity layers/.test(keys.info), keys.info);
     check('author_kit: the keygroup file holds both notes', nodeAt(kg, 'program.keygroup.numKeygroups') === 2);
+    const relOf = (file: string): number => envSeconds((nodeAt(parseTrackFile(readFileSync(join(card, ...file.split('/')))).track, 'program.keygroup.synthSection.ampEnvelope.Release.value0') as PyFloat).value);
+    check('author_kit: a keygroup rings on for 0.6 s unless told otherwise', /release 0\.6 s/.test(keys.info) && Math.abs(relOf('Expansions/Test Pack/Bass.xty') - 0.6) < 0.001, `${keys.info} / ${relOf('Expansions/Test Pack/Bass.xty')}`);
+    const longKeys = await run({ folder: bass, name: 'Bass Long', release: 2 });
+    check('author_kit: release is taken in seconds', /release 2 s/.test(longKeys.info) && Math.abs(relOf('Expansions/Test Pack/Bass Long.xty') - 2) < 0.001, longKeys.info);
 
     for (const [what, extra, want] of [
       ['a number as the location', { folder: drums, location: 3 }, /folder on the card/],
@@ -1057,6 +1061,7 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
       ['a location outside the volume', { folder: drums, location: 'Expansions/../../x' }, /not a folder path/],
       ['a name no file has', { folder: drums, name: 'B', pads: ['Tom'] }, /no sample is named "Tom".*Hat, Kick, Snare/],
       ['a per-pad level', { folder: drums, name: 'B', pads: [{ wave: 'Kick', level: 90 }] }, /level is not set from here/],
+      ['a release on a drum kit', { folder: drums, name: 'B', release: 1 }, /release applies to a keygroup/],
       ['an unknown role', { folder: drums, name: 'B', pads: [{ wave: 'Kick', role: 'boom' }] }, /role 'boom'/],
       ['a folder with no WAVs', { folder: join(card, 'Projects'), name: 'B' }, /no \.wav files/],
     ] as const) {
@@ -1071,6 +1076,127 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   }
 }
 
+
+// ── The card over the network: same kit and project code, staged then sent ──
+{
+  const { destination } = await import('@mcp-midi-control/akai-mpc/storage/kitAuthor.js');
+  const { writeTar } = await import('@mcp-midi-control/akai-mpc/storage/tarStream.js');
+  const { isNetRoot, netAuthorKit, netCardLabel, netFetch, netProjects, resolveNetCard } = await import('@mcp-midi-control/akai-mpc/storage/netCard.js');
+  type RemoteCard = import('@mcp-midi-control/akai-mpc/storage/netCard.js').RemoteCard;
+  const { spawnSync } = await import('node:child_process');
+  const { createWriteStream, copyFileSync, statSync } = await import('node:fs');
+  const { dirname, parse } = await import('node:path');
+
+  let inside = '';
+  try { inside = destination(parse(process.cwd()).root, 'Projects/_Tests').rel; } catch (e) { inside = (e as Error).message; }
+  check('kit destination: a drive root holds its own folders', inside === 'Projects/_Tests', inside);
+
+  const cfg = resolveNetCard({ MCP_MPC_SSH: '10.0.0.5', MCP_MPC_SSH_OPTS: 'HostKeyAlias=mpc; UserKnownHostsFile=C:/k' });
+  check('net card: a bare address means root, options split on ;',
+    cfg?.target === 'root@10.0.0.5' && cfg.card === '/media/MPCSD' && cfg.options.join('|') === 'HostKeyAlias=mpc|UserKnownHostsFile=C:/k', JSON.stringify(cfg));
+  check('net card: unset means no network card', resolveNetCard({}) === undefined);
+  check('net card: its root is told apart from a drive', cfg !== undefined && isNetRoot(netCardLabel(cfg)) && !isNetRoot('D:\\') && netCardLabel(cfg) === 'ssh://root@10.0.0.5/media/MPCSD');
+
+  const work = mkdtempSync(join(tmpdir(), 'mpc-net-'));
+  try {
+    // tar: what goes up the wire is an archive the system tar reads back byte for byte.
+    const longName = `deep/${'n'.repeat(120)}/Sample With Spaces [1].wav`;
+    const a = join(work, 'a.bin'), b = join(work, 'b.bin');
+    writeFileSync(a, Buffer.from(Array.from({ length: 1000 }, (_x, i) => i % 251)));
+    writeFileSync(b, Buffer.alloc(512, 7));
+    const tarDir = join(work, 'tar');
+    mkdirSync(tarDir);
+    await writeTar(createWriteStream(join(tarDir, 'out.tar')), [{ name: 'x/a.bin', from: a }, { name: longName, from: b }]);
+    const un = spawnSync('tar', ['-xf', 'out.tar'], { cwd: tarDir });
+    check('tar: the system tar extracts the archive', un.status === 0, un.stderr?.toString());
+    check('tar: a short path and a 150-character path both come back byte for byte',
+      existsSync(join(tarDir, 'x', 'a.bin')) && readFileSync(join(tarDir, 'x', 'a.bin')).equals(readFileSync(a))
+      && existsSync(join(tarDir, ...longName.split('/'))) && readFileSync(join(tarDir, ...longName.split('/'))).equals(readFileSync(b)));
+
+    // A folder standing in for the unit: the RemoteCard contract with no network.
+    const unit = join(work, 'unit');
+    const puts: { rels: string[]; remove: string[] }[] = [];
+    const abs = (rel: string): string => join(unit, ...rel.split('/'));
+    const remote: RemoteCard = {
+      label: 'ssh://root@test/media/MPCSD',
+      async find(under, opts) {
+        const dirs: string[] = [], files: string[] = [];
+        const walk = (rel: string, depth: number): void => {
+          let names: string[];
+          try { names = readdirSync(abs(rel)).sort(); } catch { return; }
+          for (const n of names) {
+            const next = `${rel}/${n}`;
+            if (statSync(abs(next)).isDirectory()) { dirs.push(next); if (depth < opts.depth) walk(next, depth + 1); }
+            else if (opts.suffix === undefined || n.toLowerCase().endsWith(opts.suffix)) files.push(next);
+          }
+        };
+        walk(under, 1);
+        return { dirs, files };
+      },
+      async read(rel) { return readFileSync(abs(rel)); },
+      async sha256(rels) { return rels.map((r) => createHash('sha256').update(readFileSync(abs(r))).digest('hex')); },
+      async put(files, opts) {
+        puts.push({ rels: files.map((f) => f.rel), remove: [...(opts?.remove ?? [])] });
+        for (const r of opts?.remove ?? []) rmSync(abs(r), { recursive: true, force: true });
+        for (const f of files) { mkdirSync(dirname(abs(f.rel)), { recursive: true }); copyFileSync(f.from, abs(f.rel)); }
+      },
+    };
+    const xpj = (name: string): void => { mkdirSync(dirname(abs(name)), { recursive: true }); writeFileSync(abs(name), `project ${name}`); };
+    xpj('Projects/Loose.xpj');
+    xpj('Projects/Songs/Song A/Song A.xpj');
+    xpj('Projects/_Tests/One.xpj');
+    xpj('Projects/_Tests/Two.xpj');
+    xpj('Projects/_Tests/Nested/Nested.xpj');
+    mkdirSync(abs('Projects/Songs/Song A/Song A_[ProjectData]'), { recursive: true });
+    mkdirSync(abs('Expansions'), { recursive: true });
+    const mirror = join(work, 'mirror');
+    mkdirSync(mirror);
+    const overNet = (await netProjects(remote, mirror)).map((p) => `${p.location}|${p.file}`);
+    const onDisk = listCardProjects(unit).map((p) => `${p.location}|${p.file}`);
+    check('net card: the project list is the one a mounted card gives', overNet.length === 5 && overNet.join('\n') === onDisk.join('\n'), overNet.join(' ; '));
+    const got = await netFetch(remote, mirror, 'Projects/_Tests/One.xpj');
+    check('net card: a fetched project file lands in the staging folder, checked', readFileSync(got.path).toString() === 'project Projects/_Tests/One.xpj' && got.sha256.length === 64);
+
+    const wav = (frames: number): Buffer => {
+      const data = Buffer.alloc(frames * 2, 1);
+      const h = Buffer.alloc(44);
+      h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16);
+      h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(44100, 24); h.writeUInt32LE(88200, 28);
+      h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(data.length, 40);
+      return Buffer.concat([h, data]);
+    };
+    const src = join(work, 'src');
+    mkdirSync(src);
+    for (const [n, f] of [['Kick_v1', 100], ['Kick_v2', 200], ['Snare', 300]] as const) writeFileSync(join(src, `${n}.wav`), wav(f));
+    const hist = join(work, 'hist');
+    const req = { location: 'Projects/_Tests', name: 'Net Kit', folder: src, backupRoot: hist };
+
+    const dry = await netAuthorKit(remote, mirror, { ...req, dryRun: true });
+    check('net kit: a dry run sends nothing', dry.dryRun && puts.length === 0 && !existsSync(abs('Projects/_Tests/Net Kit.xtd')));
+    const made = await netAuthorKit(remote, mirror, req);
+    const sent = puts[0]?.rels ?? [];
+    check('net kit: the kit arrives on the unit', made.file === 'Projects/_Tests/Net Kit.xtd' && existsSync(abs(made.file))
+      && readFileSync(abs('Projects/_Tests/Net Kit_[TrackData]/Kick_v2.wav')).equals(wav(200)), JSON.stringify(sent));
+    check('net kit: samples go first and the track file last', sent.length === 4 && sent[3] === made.file && sent.slice(0, 3).every((r) => r.includes('_[TrackData]/')), JSON.stringify(sent));
+    check('net kit: the track file on the unit is a track file', parseTrackFile(readFileSync(abs(made.file))) !== undefined);
+    check('net kit: nothing is left in the staging folder', !existsSync(join(mirror, 'Projects', '_Tests', 'Net Kit.xtd')) && !existsSync(join(mirror, 'Projects', '_Tests', 'Net Kit_[TrackData]')));
+
+    let refused = '';
+    try { await netAuthorKit(remote, mirror, req); } catch (e) { refused = (e as Error).message; }
+    check('net kit: a taken name is refused before anything moves', /already exists/.test(refused) && puts.length === 1, refused);
+
+    writeFileSync(join(src, 'Snare.wav'), wav(999));
+    const again = await netAuthorKit(remote, mirror, { ...req, confirmOverwrite: true });
+    const kept = again.backedUp ?? '';
+    check('net kit: replacing copies the old kit to the backup folder first',
+      kept !== '' && existsSync(join(kept, 'Net Kit.xtd')) && readFileSync(join(kept, 'Net Kit_[TrackData]', 'Snare.wav')).equals(wav(300)), kept);
+    check('net kit: the old kit is deleted in the same step as the new one lands',
+      puts[1]?.remove.join('|') === 'Projects/_Tests/Net Kit.xtd|Projects/_Tests/Net Kit_[TrackData]'
+      && readFileSync(abs('Projects/_Tests/Net Kit_[TrackData]/Snare.wav')).equals(wav(999)), JSON.stringify(puts[1]?.remove));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
 
 if (failures > 0) {
   console.log(`\nverify-akai-mpc: ${failures} failure(s)`);

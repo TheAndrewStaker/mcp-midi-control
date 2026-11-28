@@ -46,7 +46,7 @@ export const MPC_ONE_G2_AGENT_GUIDANCE: Readonly<Record<string, string>> = {
     + 'pads; ask which kit is loaded, or have the user set Edit Pad Note Map on the program. The track '
     + 'must be the current track or have its MIDI input set to this port.',
   card:
-    'Card (Controller Mode or a reader): scan_locations(1, 200) lists projects (internal ones start internal:); '
+    'Card (Controller Mode, a reader, or SSH): scan_locations(1, 200) lists projects (internal ones start internal:); '
     + 'get_preset(location = project) reads the FILE, not MPC memory: sequences (number, name, tempo, bars; '
     + 'parts interleave with fills, so check before switch_preset) and mpc_project.tracks (level dB, pan, mute, '
     + 'instrument, inserts). Never tell the user to eject the card.',
@@ -91,7 +91,7 @@ export const MPC_ONE_G2: MpcConfig = {
     + '(port "MPC One USB-C Out 1", 2026-11-12). In Controller Mode the unit ignores it. Pad triggering by '
     + 'GM notes is untested. Card reads parse .xpj files saved on MPC OS 3.7-3.9.1. Card edits splice only '
     + 'the edited values (backup, byte-compared re-read), from fields read off 87 projects and the measured '
-    + 'fader law; an edited project is not yet confirmed loading on the unit. author_kit: its track '
-    + 'writers are confirmed on a One G2 (3.10.1), the tool path is untested.',
+    + 'fader law; an edited project is not yet confirmed loading on the unit. author_kit: confirmed '
+    + 'on a One G2 (3.10.1) with the card mounted; over SSH untested.',
   agent_guidance: MPC_ONE_G2_AGENT_GUIDANCE,
 };

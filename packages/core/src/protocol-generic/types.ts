@@ -2586,6 +2586,8 @@ export interface KitAuthorOptions {
    * MPC). `pads` then name files in it, and may be empty.
    */
   folder?: string;
+  /** Release time in seconds for a sampled instrument built from `folder` (Akai MPC keygroup). */
+  release?: number;
 }
 
 export interface KitAuthorResult {

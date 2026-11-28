@@ -138,14 +138,15 @@ export function registerUploadTools(server: McpServer): void {
           sub_wave: z.union([z.number().int(), z.string()]).optional().describe('Optional second wave layered on the pad.'),
           role: z.string().optional().describe('MPC: pad colour role (kick, snare, hat, ...).'),
         }),
-      ])).optional().describe('Per-pad assignment in pad order: a wave index, a wave name, -1 / "empty", or the object form. Required to BUILD a kit unless `folder` is given; omit in set_notes patch mode.'),
+      ])).optional().describe('Per-pad assignment in pad order: a wave index, a wave name, -1 / "empty", or the object form.'),
       folder: z.string().optional().describe('MPC: folder of .wav files on this machine to build from. `pads` name files in it (omit to take all).'),
-      confirm_overwrite: z.boolean().optional().describe('Overwrite gate. Pass true ONLY when the user authorized replacing the kit (save/overwrite/replace language); the prior kit is backed up first. Omitted/false refuses to clobber an occupied kit.'),
+      release: z.number().optional().describe('MPC keygroup: seconds a note rings on after the key is let go. Default 0.6.'),
+      confirm_overwrite: z.boolean().optional().describe('Overwrite gate. Pass true ONLY when the user authorized replacing the kit (save/overwrite/replace language); the prior kit is backed up first.'),
       dry_run: z.boolean().optional().describe('Build + validate the kit (or patch) and report it, but do not write.'),
     },
-  }, async ({ port, location, name, pads, set_notes, folder, confirm_overwrite, dry_run }) => {
+  }, async ({ port, location, name, pads, set_notes, folder, release, confirm_overwrite, dry_run }) => {
     try {
-      return asText(await executeAuthorKit({ port, location, name, pads, set_notes, folder, confirm_overwrite, dry_run }));
+      return asText(await executeAuthorKit({ port, location, name, pads, set_notes, folder, release, confirm_overwrite, dry_run }));
     } catch (err) {
       return asError(err);
     }
