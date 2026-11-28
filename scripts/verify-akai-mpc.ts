@@ -638,9 +638,9 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   const cases = JSON.parse(readFileSync('scripts/fixtures/akai-mpc/keygroup-specs.json', 'utf8')) as
     { id: string; name: string; keygroups: Keygroup[]; options?: Partial<KeygroupProgram> }[];
   const want: Record<string, string> = {
-    'velocity-two-notes': 'e0dfa1a7341bcfeaecf77e20c9e23f0b57a5cb6dcd89637efc54eca323ce64e5',
-    'cycle-mono-bass': '7b010d9ba7c8e12a03f42a9e05e7534efe73fa6ceb540ae73d4ee78046e25e53',
-    'eight-layers-random': 'cb537b60c894e6bd8b60f61663fcb4d4224bcb9500470f1237d42cabfd2435e3',
+    'velocity-two-notes': '0ea7a0e64930cb841e4427b7ee3bb4eb814ef379e66bd4948a8921f976854d2d',
+    'cycle-mono-bass': '813a23df33686cc5ef26e1a78bf841ff10a19a7109d69bcb38c6462e5ec93dc8',
+    'eight-layers-random': '00f924a7f39a817638f7224221b425bbcc1ea5f4b1d1ca18346940ec39e3c0da',
   };
   const tpl = parsePyJson(KEYGROUP_TRACK_TEMPLATE_3101) as unknown as { track: PyObject; instrument: PyObject; layer: PyObject };
   const leaf = (v: unknown): boolean => v === null || typeof v !== 'object' || v instanceof PyFloat || Array.isArray(v);

@@ -81,7 +81,7 @@ export interface KeygroupProgram {
   keygroups: readonly Keygroup[];
   /** One note at a time. Default false. */
   mono?: boolean;
-  /** Voices, for the program and for each keygroup. Default 16. */
+  /** Voices for the program. Default 12, what Akai's stock keygroups use (93 of 160; basses and leads use 1 to 4). */
   polyphony?: number;
   /** Amp release as the unit's 0..1 knob value (`envKnob(seconds)` converts). Default 0.05. */
   release?: number;
@@ -205,7 +205,7 @@ export function keygroupTrack(spec: KeygroupProgram): { track: PyObject; samples
   const release = sixDecimals(spec.release ?? 0.05);
   if (!(release >= 0 && release <= 1)) throw new RangeError(`release ${spec.release} is not a knob value in 0..1 (envKnob(seconds) converts)`);
   const mono = spec.mono ?? false;
-  const polyphony = whole('polyphony', spec.polyphony ?? 16, 1, 128);
+  const polyphony = whole('polyphony', spec.polyphony ?? 12, 1, 128);
   const bend = whole('pitchBend', spec.pitchBend ?? 2, 0, 48);
 
   const track = clonePyJson(t.track);
@@ -242,7 +242,8 @@ export function keygroupTrack(spec: KeygroupProgram): { track: PyObject; samples
     putTyped(ins, 'lowNote', low);
     putTyped(ins, 'highNote', high);
     putTyped(ins, 'zonePlayTime', zone);
-    putTyped(ins, 'polyphony', polyphony);
+    // Stock keygroups (159 of 160) and the unit's own new one leave the per-keygroup count at 0: the program's limit rules.
+    putTyped(ins, 'polyphony', 0);
     putTyped(ins, 'monophonic', mono);
     putTyped(ins, 'synthSection.ampEnvelope.Release.value0', release);
     const layers = nodeAt(ins, 'layersv') as PyJson[];
