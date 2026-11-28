@@ -17,9 +17,14 @@
  * The render is deliberately simple: per note, every keygroup that maps it,
  * the layers its velocity selects, the first 1.75 s of each sample at
  * keygroup volume x layer gain x program volume. Pitch, envelopes and filters
- * are not modelled. `DEVICE_OFFSET_DB` maps that render onto the device: four
- * programs measured on the unit all read 5.91 to 6.22 dB above their render.
- * Five leveled programs then landed within 0.3 dB of target on the device.
+ * are not modelled.
+ *
+ * Program volume and keygroup volume both follow the unit's volume law,
+ * `(v / 0.707946)^2`: 0.707946 is 0 dB and 1.0 is +6 dB. Measured on a One G2
+ * (3.10.1): six programs with keygroup volume 1.0 read 5.9 to 6.2 dB above a
+ * render that took that field as a plain gain, and the same samples with
+ * keygroup volume 0.708 read 6.0 dB under them at equal program volume.
+ * `DEVICE_OFFSET_DB` is what is left of that fit once the law is applied.
  */
 import { measureBs1770 } from '@mcp-midi-control/core/audio/bs1770.js';
 
@@ -29,7 +34,7 @@ export const VOLUME_UNITY = 0.707946;
 const HOLD_S = 1.75;
 const BAR_S = 2;
 const FADE_S = 0.05;
-export const DEVICE_OFFSET_DB = 6.09;
+export const DEVICE_OFFSET_DB = 0.07;
 export const TARGET_LUFS = { harmonic: -27.5, bass: -17.5 } as const;
 export const VELOCITY_DROP_DB = { piano: 9, other: 6 } as const;
 const VOLUME_MAX = 1;
@@ -132,7 +137,7 @@ export function renderPhrase(program: LevelProgram, head: (file: string) => Samp
           const audio = head(layer.sampleFile ?? `${layer.sampleName}.wav`);
           const k = Math.min(audio[0].length, hold);
           const m = Math.min(fade, k);
-          const gain = ins.mixable.volume * layer.volume.gainCoefficient * programGain;
+          const gain = (ins.mixable.volume / VOLUME_UNITY) ** 2 * layer.volume.gainCoefficient * programGain;
           for (let c = 0; c < 2; c++) {
             const src = audio[c];
             const dst = out[c];

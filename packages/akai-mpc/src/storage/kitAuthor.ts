@@ -142,7 +142,11 @@ function isKeygroupFolder(wavs: readonly SourceWav[]): boolean {
   return prefixes.size === 1;
 }
 
-/** Velocity layers, cycled takes, or both, from what the names hold. */
+/**
+ * Velocity layers or cycled takes, from what the names hold. A set with both gets velocity layers (take 1
+ * of each): measured on a One G2 (3.10.1), a keygroup that cycles ignores its layers' velocity bands, so
+ * cycling every take played a soft take at velocity 100 and a louder one at 64.
+ */
 function keygroupMode(wavs: readonly SourceWav[]): KeygroupMode {
   const perNote = new Map<number, { velocities: Set<number>; takes: number }>();
   for (const w of wavs) {
@@ -157,7 +161,7 @@ function keygroupMode(wavs: readonly SourceWav[]): KeygroupMode {
   const cycled = notes.some((n) => n.takes > n.velocities.size);
   if (!cycled) return 'velocity';
   if (!layered) return 'cycle';
-  return notes.every((n) => n.takes <= 8) ? 'velcycle' : 'velocity';
+  return 'velocity';
 }
 
 /** Where on the volume a kit goes: the absolute folder under `root`, and the same path relative to it. */

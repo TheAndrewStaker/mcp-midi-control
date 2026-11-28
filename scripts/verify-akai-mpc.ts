@@ -1289,12 +1289,21 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     const bass = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Bass-Level Test', folder: src, backupRoot: join(work, 'hist'), dryRun: true });
     check('level: a bass is leveled on one C against the bass standard', bass.level?.role === 'bass' && bass.level.notes.join() === '48' && Math.abs(bass.level.v100 + 17.5) < 0.01, JSON.stringify(bass.level));
 
+    // Velocity layers and round-robin takes together: velocity layers win (a cycling keygroup ignores velocity bands on the unit).
+    const both = join(work, 'both');
+    mkdirSync(both);
+    for (const [v, rr, amp] of [[1, 1, 0.2], [1, 2, 0.2], [2, 1, 0.8], [2, 2, 0.8]] as const) writeFileSync(join(both, `Both_060_v${v}_rr${rr}.wav`), pcm16(tone(261.63, amp, 2, 44100)));
+    const bothKit = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Keys-Both', folder: both, backupRoot: join(work, 'hist'), dryRun: true });
+    check('level: a set with velocity layers and takes is laid out by velocity, and the unused takes are named', bothKit.mode === 'velocity' && bothKit.samples === 2 && bothKit.skipped.length === 2, JSON.stringify([bothKit.mode, bothKit.samples, bothKit.skipped]));
+
     // The render the plan rests on: unity volume, one layer, is the sample itself.
-    const one = { mixable: { volume: VOLUME_UNITY }, keygroup: { numKeygroups: 1 }, drum: { instruments: [{ lowNote: 0, highNote: 127, zonePlayTime: 1, mixable: { volume: 1 },
+    const one = { mixable: { volume: VOLUME_UNITY }, keygroup: { numKeygroups: 1 }, drum: { instruments: [{ lowNote: 0, highNote: 127, zonePlayTime: 1, mixable: { volume: VOLUME_UNITY },
       layersv: [{ sampleName: 'a', sampleFile: 'a.wav', velocityStart: 0, velocityEnd: 127, volume: { gainCoefficient: 1 } }] }] } };
     const phrase = renderPhrase(one, () => h16, [60], 100);
     check('level: the phrase strikes once a bar for two bars at the sample\'s own level', phrase[0].length === 5 * LEVEL_RATE && Math.abs(phrase[0][100] - h16[0][100]) < 1e-12
       && Math.abs(phrase[0][2 * LEVEL_RATE + 100] - h16[0][100]) < 1e-12 && phrase[0][LEVEL_RATE] === 0);
+    const hot = renderPhrase({ ...one, drum: { instruments: [{ ...one.drum.instruments[0], mixable: { volume: 1 } }] } }, () => h16, [60], 100);
+    check('level: keygroup volume follows the volume law (1.0 is +6 dB over 0.707946)', Math.abs(hot[0][100] / h16[0][100] - (1 / VOLUME_UNITY) ** 2) < 1e-9);
     const silent = planLevelRefuses(() => planLevel(one, () => [new Float64Array(4410), new Float64Array(4410)], { role: 'harmonic', velocityDropDb: 6 }));
     check('level: a silent phrase is refused, not leveled', /silent/.test(silent), silent);
   } finally {
