@@ -14,11 +14,15 @@
  *         order given (a kit's track file last, so the MPC never lists a kit
  *         whose samples are missing). Files to delete go in the same step.
  *
- * `MCP_MPC_SSH` names the unit (`192.168.86.30`, or `user@host`); it is used
- * only when no card is mounted on this computer. `MCP_MPC_SSH_OPTS` adds ssh
+ * `MCP_MPC_SSH` names the unit: `auto` finds it by the announcement it makes
+ * on the network (`netDiscover.ts`), which is the setting to use since a unit's
+ * address changes; an address or `user@host` is tried as given, and when it
+ * does not answer the unit is looked for the same way. It is used only when no
+ * card is mounted on this computer. `MCP_MPC_SSH_OPTS` adds ssh
  * options (`Key=Value;Key=Value`), `MCP_MPC_SSH_CARD` moves the card path.
  */
 import { spawn } from 'node:child_process';
+import { findUnits, isMpc, type FoundUnit } from './netDiscover.js';
 import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -39,6 +43,11 @@ const NET_SCHEME = 'ssh://';
 
 /** Thrown when the unit cannot be reached or the card is not there. The message is for the user. */
 export class NetCardError extends Error {}
+/** Nothing answered at the address tried: the unit is off, elsewhere, or has moved. */
+class UnreachableError extends NetCardError {}
+const UNREACHABLE = /timed out|refused|not resolve|unreachable|no route|not known/i;
+/** The value of `MCP_MPC_SSH` that has the unit found, not named. */
+export const MPC_SSH_AUTO = 'auto';
 
 export interface RemoteListing {
   /** Folders, relative to the card root, forward slashes. */
@@ -67,8 +76,10 @@ export interface RemoteCard {
 }
 
 export interface NetCardConfig {
-  /** `user@host`. */
+  /** `user@host`. The host is `auto` when the unit is to be found. */
   target: string;
+  /** Find the unit by its network announcement before the first command. */
+  find: boolean;
   /** Where the unit mounts its card. */
   card: string;
   /** Extra `-o` options. */
@@ -79,8 +90,10 @@ export interface NetCardConfig {
 export function resolveNetCard(env: NodeJS.ProcessEnv = process.env): NetCardConfig | undefined {
   const raw = env[MPC_SSH_ENV]?.trim();
   if (raw === undefined || raw === '') return undefined;
+  const target = raw.includes('@') ? raw : `root@${raw}`;
   return {
-    target: raw.includes('@') ? raw : `root@${raw}`,
+    target,
+    find: target.slice(target.indexOf('@') + 1).toLowerCase() === MPC_SSH_AUTO,
     card: (env[MPC_SSH_CARD_ENV]?.trim() || DEFAULT_CARD).replace(/\/+$/, ''),
     options: (env[MPC_SSH_OPTS_ENV] ?? '').split(';').map((o) => o.trim()).filter((o) => o !== ''),
   };
@@ -111,16 +124,59 @@ const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 const NO_CARD = 3;
 
-/** A card on a unit reached with the computer's `ssh`. */
-export function sshRemote(cfg: NetCardConfig): RemoteCard {
-  const label = netCardLabel(cfg);
-  const base = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', '-o', 'StrictHostKeyChecking=accept-new',
-    ...cfg.options.flatMap((o) => ['-o', o]), cfg.target];
+/** The one MPC among the units that answered. None, or more than one, is an error that says what to do. */
+export function pickMpc(units: readonly FoundUnit[]): FoundUnit {
+  const mpcs = units.filter(isMpc);
+  if (mpcs.length === 1) return mpcs[0];
+  if (mpcs.length === 0) {
+    throw new NetCardError('No MPC announced itself on this network. It needs to be on, and on the same network as this computer (Wi-Fi or Ethernet).');
+  }
+  throw new NetCardError(`${mpcs.length} MPCs announced themselves (${mpcs.map((u) => `${u.name.replace(/\s+/g, ' ')} at ${u.host ?? u.address}`).join('; ')}). Set ${MPC_SSH_ENV} to the host name of the one to use.`);
+}
 
-  /** Run `command` on the unit, feeding `input` to it. Resolves with stdout. */
-  const run = (command: string, input: Buffer | ((stdin: NodeJS.WritableStream) => Promise<void>)): Promise<Buffer> =>
+/** The unit each configured target was last found as, for the life of the server. */
+const remembered = new Map<string, FoundUnit>();
+
+type Feed = Buffer | ((stdin: NodeJS.WritableStream) => Promise<void>);
+
+/** A card on a unit reached with the computer's `ssh`. `find` lists the units announcing themselves. */
+export function sshRemote(cfg: NetCardConfig, find: () => Promise<FoundUnit[]> = findUnits): RemoteCard {
+  const label = netCardLabel(cfg);
+  const user = cfg.target.slice(0, cfg.target.indexOf('@'));
+  const pinned = cfg.options.some((o) => /^HostKeyAlias\s*=/i.test(o));
+  // Where this unit was last found, so only the first call after a move pays for the search.
+  let found: FoundUnit | undefined = remembered.get(cfg.target);
+  /** ssh's arguments. A found unit is reached at its address, with its host key filed under its hardware address so a new address is not a new machine. */
+  const base = (): string[] => ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', '-o', 'StrictHostKeyChecking=accept-new',
+    ...cfg.options.flatMap((o) => ['-o', o]),
+    ...(found?.hardware !== undefined && !pinned ? ['-o', `HostKeyAlias=mpc-${found.hardware.replace(/[^0-9A-Za-z]/g, '').toLowerCase()}`] : []),
+    found !== undefined ? `${user}@${found.address}` : cfg.target];
+
+  /** Run `command` on the unit, finding it first when asked to, and once more when it does not answer where it was. */
+  const run = async (command: string, input: Feed): Promise<Buffer> => {
+    if (cfg.find && found === undefined) remembered.set(cfg.target, found = pickMpc(await find()));
+    try {
+      return await runAt(base(), command, input);
+    } catch (e) {
+      if (!(e instanceof UnreachableError)) throw e;
+      const was = found?.address ?? cfg.target.slice(user.length + 1);
+      let unit: FoundUnit;
+      try {
+        unit = pickMpc(await find());
+      } catch (looked) {
+        throw new NetCardError(`${e.message} Looked for it on the network: ${(looked as Error).message}`);
+      }
+      if (unit.address === was) throw e;
+      remembered.set(cfg.target, found = unit);
+      return runAt(base(), command, input);
+    }
+  };
+
+  /** Run `command` over ssh with `args`, feeding `input` to it. Resolves with stdout. */
+  const runAt = (args: readonly string[], command: string, input: Feed): Promise<Buffer> =>
     new Promise((resolve, reject) => {
-      const child = spawn('ssh', [...base, command], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const at = args[args.length - 1];
+      const child = spawn('ssh', [...args, command], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       let feed: Error | undefined;
@@ -132,10 +188,12 @@ export function sshRemote(cfg: NetCardConfig): RemoteCard {
         const said = Buffer.concat(err).toString().trim();
         if (code === 0 && feed === undefined) return resolve(Buffer.concat(out));
         if (code === NO_CARD) {
-          return reject(new NetCardError(`${cfg.target} answers, but has no card at ${cfg.card}. In Controller Mode the card belongs to the computer on its USB cable; return the MPC to standalone, or check the card is in.`));
+          return reject(new NetCardError(`${at} answers, but has no card at ${cfg.card}. In Controller Mode the card belongs to the computer on its USB cable; return the MPC to standalone, or check the card is in.`));
         }
         if (code === 255) {
-          return reject(new NetCardError(`The MPC at ${cfg.target} does not answer over SSH (${said.split('\n').pop() ?? 'no reply'}). It needs to be on, on this network, with Developer mode's SSH switched on; its address can change, ${MPC_SSH_ENV} names it.`));
+          const why = said.split('\n').pop() ?? 'no reply';
+          const Kind = UNREACHABLE.test(said) ? UnreachableError : NetCardError;
+          return reject(new Kind(`The MPC at ${at} does not answer over SSH (${why}). It needs to be on, on this network, with Developer mode's SSH switched on.`));
         }
         reject(new Error(`${label}: ${feed?.message ?? said ?? `exit ${code}`}`.trim()));
       });

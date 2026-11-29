@@ -1107,6 +1107,30 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   check('net card: unset means no network card', resolveNetCard({}) === undefined);
   check('net card: its root is told apart from a drive', cfg !== undefined && isNetRoot(netCardLabel(cfg)) && !isNetRoot('D:\\') && netCardLabel(cfg) === 'ssh://root@10.0.0.5/media/MPCSD');
 
+
+  // Finding the unit: the announcement a One G2 (3.10.1) sent on 2026-11-29, identifiers replaced.
+  {
+    const { buildQuery, parseAnswer, isMpc } = await import('@mcp-midi-control/akai-mpc/storage/netDiscover.js');
+    const { pickMpc } = await import('@mcp-midi-control/akai-mpc/storage/netCard.js');
+    const answer = Buffer.from('0000840000010001000000030f5f696e6d757369632d646576696365045f746370056c6f63616c00000c8001c00c000c00010000000a00333030322d30302d30302d30302d30302d30312d303030312d4d50432d4f6e652d2d30313233343536373839616263646566c00cc038002100010000000a001000000000c738076d70632d6f6e65c021c038001000010000000a00f6346465766963652d70726f647563742d677569643d3031303230333034453830393030303035333444303030304445434146424144356465766963652d696e7374616e63652d677569643d30303030303030303030303030303030303130303030303030303032303030312a6465766963652d696e7374616e63652d6c6f636174696f6e3d30323a30303a30303a30303a30303a30311a6465766963652d696e7374616e63652d696e6465783d30303031256465766963652d6e616d653d4d5043204f6e652020303132333435363738396162636465661e6465766963652d70726f647563742d69643d4e6574776f726b204d494449c07d000100010000000a0004c0a80128', 'hex');
+    const units = parseAnswer(answer, '10.9.9.9');
+    check('find: the announcement gives name, host, address and hardware address',
+      JSON.stringify(units) === JSON.stringify([{ name: 'MPC One  0123456789abcdef', host: 'mpc-one.local', address: '192.168.1.40', hardware: '02:00:00:00:00:01' }]), JSON.stringify(units));
+    check('find: the question asks for the inMusic service by unicast',
+      buildQuery().toString('hex') === '0000000000010000000000000f5f696e6d757369632d646576696365045f746370056c6f63616c00000c8001', buildQuery().toString('hex'));
+    let cut = 0;
+    for (let n = 0; n < answer.length; n++) cut += parseAnswer(answer.subarray(0, n), '10.9.9.9').length;
+    check('find: a cut-off or empty answer describes no unit and does not throw', cut === 0 && parseAnswer(Buffer.alloc(0), 'x').length === 0, String(cut));
+    const other = { name: 'Prime 4', address: '10.0.0.7' };
+    check('find: one MPC among other gear is picked', units.every(isMpc) && !isMpc(other) && pickMpc([other, ...units]).address === '192.168.1.40');
+    let none = ''; let two = '';
+    try { pickMpc([other]); } catch (e) { none = (e as Error).message; }
+    try { pickMpc([...units, { name: 'MPC Live II  ffff', host: 'mpc-live-ii.local', address: '10.0.0.8' }]); } catch (e) { two = (e as Error).message; }
+    check('find: no MPC, or two, is refused with what to do', /No MPC announced itself/.test(none) && /2 MPCs announced themselves/.test(two) && /mpc-live-ii\.local/.test(two) && /MCP_MPC_SSH/.test(two), none + ' | ' + two);
+    const auto = resolveNetCard({ MCP_MPC_SSH: 'Auto' });
+    check('net card: auto means find the unit; an address does not', auto?.find === true && auto.target === 'root@Auto' && cfg?.find === false, JSON.stringify(auto));
+  }
+
   const work = mkdtempSync(join(tmpdir(), 'mpc-net-'));
   try {
     // tar: what goes up the wire is an archive the system tar reads back byte for byte.

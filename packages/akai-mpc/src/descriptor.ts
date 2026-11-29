@@ -58,7 +58,7 @@ const CARD_STEPS =
   'Put the MPC in Controller Mode with USB connected (its card and internal drive then mount on this '
   + 'computer), or put its SD card in a reader; the card is recognised by its Projects and Expansions folders. '
   + 'MCP_MPC_CARD_ROOT can name the drive outright. Return the MPC to standalone for sequence select. '
-  + 'Or leave it standalone on the network: with SSH on in its Developer settings (MPC OS 3.10) and MCP_MPC_SSH set to its address, the card is reached there.';
+  + 'Or leave it standalone on the network: with SSH on in its Developer settings (MPC OS 3.10) and MCP_MPC_SSH=auto, the MPC is found on the network and the card is reached there.';
 
 /**
  * Projects listed per scan_locations call. A row is about 90 characters, so 200
