@@ -15,16 +15,31 @@
  *     else.
  *
  * The render is deliberately simple: per note, every keygroup that maps it,
- * the layers its velocity selects, the first 1.75 s of each sample at
- * keygroup volume x layer gain x program volume. Pitch, envelopes and filters
- * are not modelled.
+ * the layers its velocity selects, each sample played for 1.75 s at the speed
+ * that moves it from its root note to the note, at keygroup volume x layer
+ * gain x program volume. Envelopes and filters are not modelled.
+ *
+ * Pitch matters when the samples are sparse: two notes of the triad that
+ * share one sample would otherwise be the same audio summed in phase, which
+ * reads louder than the unit plays it. Measured on a One G2 (3.10.1): a kit
+ * sampled once an octave, leveled by a render without pitch, read 3.4 dB
+ * under the standard, while kits sampled every semitone or two read within
+ * 0.3 dB of it.
+ *
+ * Velocity gain is `1 - s + s * v / 127` at velocity sensitivity `s`.
+ * Measured on the same unit with a one-layer keygroup at s = 0, 0.25, 0.5,
+ * 0.75 and 1 and velocities 127, 100, 64 and 32: all 20 readings sit within
+ * 0.01 dB of it.
  *
  * Program volume and keygroup volume both follow the unit's volume law,
  * `(v / 0.707946)^2`: 0.707946 is 0 dB and 1.0 is +6 dB. Measured on a One G2
  * (3.10.1): six programs with keygroup volume 1.0 read 5.9 to 6.2 dB above a
  * render that took that field as a plain gain, and the same samples with
  * keygroup volume 0.708 read 6.0 dB under them at equal program volume.
- * `DEVICE_OFFSET_DB` is what is left of that fit once the law is applied.
+ *
+ * `DEVICE_OFFSET_DB` is what is left: the mean gap between this render and the
+ * unit over 8 keygroups (pianos, bass, mallets, strings, harpsichord, test
+ * tones), each within 0.1 dB of the render at velocity 100 and at 64.
  */
 import { measureBs1770 } from '@mcp-midi-control/core/audio/bs1770.js';
 
@@ -34,7 +49,7 @@ export const VOLUME_UNITY = 0.707946;
 const HOLD_S = 1.75;
 const BAR_S = 2;
 const FADE_S = 0.05;
-export const DEVICE_OFFSET_DB = 0.07;
+export const DEVICE_OFFSET_DB = 0.04;
 export const TARGET_LUFS = { harmonic: -27.5, bass: -17.5 } as const;
 export const VELOCITY_DROP_DB = { piano: 9, other: 6 } as const;
 const VOLUME_MAX = 1;
@@ -56,7 +71,10 @@ export interface LevelProgram {
       highNote: number;
       zonePlayTime?: number;
       mixable: { volume: number };
-      layersv: { sampleName?: string; sampleFile?: string; active?: boolean; mute?: boolean; velocityStart: number; velocityEnd: number; volume: { gainCoefficient: number } }[];
+      layersv: { sampleName?: string; sampleFile?: string; active?: boolean; mute?: boolean; velocityStart: number; velocityEnd: number;
+        /** The sample's own note + 1, as the unit stores it. Absent: the sample plays at its own pitch on every note. */
+        rootNote?: number;
+        volume: { gainCoefficient: number } }[];
     }[];
   };
 }
@@ -116,12 +134,27 @@ export function chooseNotes(keys: readonly number[], role: LevelRole): number[] 
   return [[...keys].sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || a - b)[0]];
 }
 
+/** How fast a layer's sample plays on `note`: 1 at its root, 2 an octave above. */
+const pitchSpeed = (note: number, rootNote: number | undefined): number => (rootNote === undefined ? 1 : 2 ** ((note - (rootNote - 1)) / 12));
+
+/**
+ * Seconds of each sample the phrase can need: 1.75 s of playback at the
+ * fastest speed any keygroup plays its sample (its top note), at most 4x.
+ */
+export function headSeconds(program: LevelProgram): number {
+  let speed = 1;
+  for (const ins of instruments(program)) for (const l of sampled(ins)) speed = Math.max(speed, pitchSpeed(ins.highNote, l.rootNote));
+  return (HOLD_S + 0.01) * Math.min(speed, 4);
+}
+
 /**
  * The reference phrase: the notes struck once a bar for two bars, each held
  * 1.75 s, with no velocity gain. `head` returns a sample's audio by file name.
  */
 export function renderPhrase(program: LevelProgram, head: (file: string) => SampleHead, notes: readonly number[], velocity: number): [Float64Array, Float64Array] {
-  const length = Math.floor(2 * BAR_S * LEVEL_RATE) + LEVEL_RATE;
+  // Exactly the two bars, which is the span the unit's own reading is taken over. A longer buffer adds
+  // near-silent blocks that move the loudness gate: a grand piano read 0.37 dB lower with one more second.
+  const length = Math.floor(2 * BAR_S * LEVEL_RATE);
   const out: [Float64Array, Float64Array] = [new Float64Array(length), new Float64Array(length)];
   const programGain = (program.mixable.volume / VOLUME_UNITY) ** 2;
   const hold = Math.floor(HOLD_S * LEVEL_RATE);
@@ -135,7 +168,9 @@ export function renderPhrase(program: LevelProgram, head: (file: string) => Samp
         const layers = live.length === 0 ? [] : ins.zonePlayTime === 1 ? live.filter((l) => l.velocityStart <= velocity && velocity <= l.velocityEnd) : [live[0]];
         for (const layer of layers) {
           const audio = head(layer.sampleFile ?? `${layer.sampleName}.wav`);
-          const k = Math.min(audio[0].length, hold);
+          // Playback speed that moves the sample from its root to this note.
+          const speed = pitchSpeed(note, layer.rootNote);
+          const k = Math.min(audio[0].length === 0 ? 0 : Math.floor((audio[0].length - 1) / speed) + 1, hold);
           const m = Math.min(fade, k);
           const gain = (ins.mixable.volume / VOLUME_UNITY) ** 2 * layer.volume.gainCoefficient * programGain;
           for (let c = 0; c < 2; c++) {
@@ -144,7 +179,15 @@ export function renderPhrase(program: LevelProgram, head: (file: string) => Samp
             for (let i = 0; i < k; i++) {
               // The last 50 ms fade out, so the cut at 1.75 s does not click into the meter.
               const f = i >= k - m && m > 1 ? (k - 1 - i) / (m - 1) : 1;
-              dst[start + i] += src[i] * f * gain;
+              let v: number;
+              if (speed === 1) v = src[i];
+              else {
+                const at = i * speed;
+                const j = Math.floor(at);
+                const next = j + 1 < src.length ? src[j + 1] : src[j];
+                v = src[j] + (next - src[j]) * (at - j);
+              }
+              dst[start + i] += v * f * gain;
             }
           }
         }

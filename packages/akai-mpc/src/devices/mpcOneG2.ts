@@ -92,6 +92,6 @@ export const MPC_ONE_G2: MpcConfig = {
     + 'GM notes is untested. Card reads parse .xpj files saved on MPC OS 3.7-3.9.1. Card edits splice only '
     + 'the edited values (backup, byte-compared re-read), from fields read off 87 projects and the measured '
     + 'fader law; an edited project is not yet confirmed loading on the unit. author_kit: confirmed '
-    + 'on a One G2 (3.10.1), card mounted and over SSH; its leveling untested.',
+    + 'on a One G2 (3.10.1), card mounted and over SSH; leveling measured there.',
   agent_guidance: MPC_ONE_G2_AGENT_GUIDANCE,
 };

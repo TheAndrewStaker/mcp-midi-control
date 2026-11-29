@@ -1210,7 +1210,7 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
 
 // ── Keygroup leveling: one loudness standard, measured from the kit's own samples ──
 {
-  const { chooseNotes, planLevel, renderPhrase, LEVEL_RATE, VOLUME_UNITY } = await import('@mcp-midi-control/akai-mpc/codec/keygroupLevel.js');
+  const { chooseNotes, planLevel, renderPhrase, headSeconds, LEVEL_RATE, VOLUME_UNITY } = await import('@mcp-midi-control/akai-mpc/codec/keygroupLevel.js');
   const { readWavHead } = await import('@mcp-midi-control/akai-mpc/codec/wavAudio.js');
   const { levelClass } = await import('@mcp-midi-control/akai-mpc/codec/keygroupFamily.js');
   const { authorMpcKit } = await import('@mcp-midi-control/akai-mpc/storage/kitAuthor.js');
@@ -1300,11 +1300,26 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     const one = { mixable: { volume: VOLUME_UNITY }, keygroup: { numKeygroups: 1 }, drum: { instruments: [{ lowNote: 0, highNote: 127, zonePlayTime: 1, mixable: { volume: VOLUME_UNITY },
       layersv: [{ sampleName: 'a', sampleFile: 'a.wav', velocityStart: 0, velocityEnd: 127, volume: { gainCoefficient: 1 } }] }] } };
     const phrase = renderPhrase(one, () => h16, [60], 100);
-    check('level: the phrase strikes once a bar for two bars at the sample\'s own level', phrase[0].length === 5 * LEVEL_RATE && Math.abs(phrase[0][100] - h16[0][100]) < 1e-12
+    check('level: the phrase strikes once a bar for two bars at the sample\'s own level', phrase[0].length === 4 * LEVEL_RATE && Math.abs(phrase[0][100] - h16[0][100]) < 1e-12
       && Math.abs(phrase[0][2 * LEVEL_RATE + 100] - h16[0][100]) < 1e-12 && phrase[0][LEVEL_RATE] === 0);
     const hot = renderPhrase({ ...one, drum: { instruments: [{ ...one.drum.instruments[0], mixable: { volume: 1 } }] } }, () => h16, [60], 100);
     check('level: keygroup volume follows the volume law (1.0 is +6 dB over 0.707946)', Math.abs(hot[0][100] / h16[0][100] - (1 / VOLUME_UNITY) ** 2) < 1e-9);
-    const silent = planLevelRefuses(() => planLevel(one, () => [new Float64Array(4410), new Float64Array(4410)], { role: 'harmonic', velocityDropDb: 6 }));
+    // Pitch: a layer rooted on C3 (stored root 61) plays an octave up at double speed, for half as long.
+    const rooted = { ...one, drum: { instruments: [{ ...one.drum.instruments[0], layersv: [{ ...one.drum.instruments[0].layersv[0], rootNote: 61 }] }] } };
+    const up = renderPhrase(rooted, () => h16, [72], 100);
+    const home = renderPhrase(rooted, () => h16, [60], 100);
+    check('level: a sample plays at the speed that moves it from its root to the note',
+      Math.abs(home[0][100] - h16[0][100]) < 1e-12 && Math.abs(up[0][100] - h16[0][200]) < 1e-12
+      && up[0][Math.floor(h16[0].length / 2) + 10] === 0 && home[0][Math.floor(h16[0].length / 2) + 10] !== 0);
+    check('level: the sample read covers the fastest note a keygroup plays, to a 4x limit',
+      Math.abs(headSeconds(one) - 1.76) < 1e-9 && Math.abs(headSeconds({ ...rooted, drum: { instruments: [{ ...rooted.drum.instruments[0], highNote: 72 }] } }) - 3.52) < 1e-9
+      && Math.abs(headSeconds(rooted) - 7.04) < 1e-9);
+    // A triad from one sample is three pitches, not one sample three times in phase (+9.5 dB).
+    const lone = planLevel({ ...rooted, drum: { instruments: [{ ...rooted.drum.instruments[0], lowNote: 60, highNote: 60 }] } }, () => h16, { role: 'harmonic', velocityDropDb: 6 });
+    const triad = planLevel({ ...rooted, drum: { instruments: [{ ...rooted.drum.instruments[0], lowNote: 60, highNote: 67 }] } }, () => h16, { role: 'harmonic', velocityDropDb: 6 });
+    check('level: notes that share a sample are rendered at their own pitches, so they do not sum in phase',
+      triad.notes.join() === '60,64,67' && lone.gainDb - triad.gainDb > 2 && lone.gainDb - triad.gainDb < 7, `${lone.gainDb - triad.gainDb}`);
+    const silent = planLevelRefuses(() => planLevel(one,() => [new Float64Array(4410), new Float64Array(4410)], { role: 'harmonic', velocityDropDb: 6 }));
     check('level: a silent phrase is refused, not leveled', /silent/.test(silent), silent);
   } finally {
     rmSync(work, { recursive: true, force: true });

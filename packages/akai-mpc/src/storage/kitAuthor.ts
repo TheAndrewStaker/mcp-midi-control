@@ -28,7 +28,7 @@ import { drumPadsFromSamples, type DrumPadRequest } from '../codec/drumLayout.js
 import { drumTrackFile } from '../codec/drumTrack.js';
 import { keygroupsFromSamples, parseSampleName, type KeygroupMode, type SampleFile } from '../codec/keygroupLayout.js';
 import { levelClass, stockRelease } from '../codec/keygroupFamily.js';
-import { LEVEL_RATE, planLevel, TARGET_LUFS, VELOCITY_DROP_DB, type LevelPlan, type LevelProgram, type SampleHead } from '../codec/keygroupLevel.js';
+import { headSeconds, LEVEL_RATE, planLevel, TARGET_LUFS, VELOCITY_DROP_DB, type LevelPlan, type LevelProgram, type SampleHead } from '../codec/keygroupLevel.js';
 import { readWavHead } from '../codec/wavAudio.js';
 import { envKnob, keygroupTrackFile } from '../codec/keygroupTrack.js';
 import { parseTrackFile, serializeTrackFile, TRACK_DATA_SUFFIX, TRACK_FILE_EXT, trackFileText } from '../codec/trackFile.js';
@@ -218,13 +218,14 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
       const velocityDropDb = cls.piano ? VELOCITY_DROP_DB.piano : VELOCITY_DROP_DB.other;
       const paths = new Map(built.samples.map((s) => [s.path.toLowerCase(), wavs.find((w) => w.name === s.name)!.path]));
       const heads = new Map<string, SampleHead>();
+      let seconds = 1.76;
       const head = (file: string): SampleHead => {
         const key = file.toLowerCase();
         let h = heads.get(key);
         if (h === undefined) {
           const path = paths.get(key);
           if (path === undefined) throw new RangeError(`sample ${file} is not in the folder`);
-          h = readWavHead(path, 1.76, LEVEL_RATE);
+          h = readWavHead(path, seconds, LEVEL_RATE);
           heads.set(key, h);
         }
         return h;
@@ -232,6 +233,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
       try {
         const text = trackFileText(built.track);
         const program = (JSON.parse(text.slice(text.indexOf('{'))) as { data: { program: LevelProgram } }).data.program;
+        seconds = headSeconds(program);
         const plan = planLevel(program, head, { role: cls.role, velocityDropDb });
         level = { ...plan, targetLufs: TARGET_LUFS[cls.role], velocityDropDb };
         built = keygroupTrackFile({ ...spec, volume: plan.volume, velocitySensitivity: plan.velocitySensitivity });
