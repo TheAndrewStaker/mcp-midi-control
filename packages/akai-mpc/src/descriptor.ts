@@ -698,6 +698,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
             ? `DRY RUN, nothing written: ${out.file} would be ${what}, ${size}.`
             : `Wrote ${out.file}: ${what}, ${size}. On the MPC: Browser > open that folder > select it > LOAD (replaces the selected track's instrument). Needs MPC OS 3.9 or later. Confirm by ear.`)
             + leveled
+            + (out.samplesKept !== undefined ? ` ${out.samplesKept} sample(s) were already on the card unchanged and were not sent again.` : '')
             + (out.skipped.length > 40 ? ` ${out.skipped.length} files were left out; the first 40 are listed.` : ''),
         };
       },

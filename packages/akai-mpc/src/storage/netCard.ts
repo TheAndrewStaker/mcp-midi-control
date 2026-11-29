@@ -19,7 +19,7 @@
  * options (`Key=Value;Key=Value`), `MCP_MPC_SSH_CARD` moves the card path.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -234,6 +234,8 @@ export async function netFetch(remote: RemoteCard, mirror: string, rel: string):
  * Build a kit on a network card. The kit is built in the mirror by the same
  * code a mounted card gets, then sent: samples and track file in one step, the
  * kit it replaces (already copied to the backup folder) deleted in that step.
+ * A sample the unit already holds byte for byte crosses the network in neither
+ * direction, so rewriting a kit to change its settings sends only the track file.
  */
 export async function netAuthorKit(remote: RemoteCard, mirror: string, req: Omit<MpcKitRequest, 'root'>): Promise<MpcKitResult> {
   const name = req.name.trim();
@@ -250,10 +252,31 @@ export async function netAuthorKit(remote: RemoteCard, mirror: string, req: Omit
   const hasData = here.dirs.includes(`${rel}/${dataName}`);
   const occupied = heldTracks.length > 0 || hasData;
   if (occupied && req.confirmOverwrite !== true) throw kitOccupied(rel, name);
+  /** The unit's checksum of each sample the kit being replaced holds, by card path. */
+  const heldSums = new Map<string, string>();
+  let heldDirs: string[] = [];
   if (occupied && req.dryRun !== true) {
-    // Bring the kit being replaced here, so it is backed up like any other.
-    const held = [...heldTracks, ...(hasData ? (await remote.find(`${rel}/${dataName}`, { depth: 1 })).files : [])];
-    for (const f of held) await netFetch(remote, mirror, f);
+    // Bring the kit being replaced here, so it is backed up like any other. A sample this computer
+    // already has (same checksum as the unit's) is copied from the source folder, not fetched.
+    const data = hasData ? await remote.find(`${rel}/${dataName}`, { depth: 1 }) : { dirs: [], files: [] };
+    heldDirs = data.dirs;
+    const sums = await remote.sha256(data.files);
+    data.files.forEach((f, i) => heldSums.set(f, sums[i]));
+    const local = new Map<string, string>();
+    if (data.files.length > 0) {
+      for (const f of readdirSync(req.folder)) {
+        const path = join(req.folder, f);
+        if (statSync(path).isFile()) local.set(await sha256File(path), path);
+      }
+    }
+    for (const f of heldTracks) await netFetch(remote, mirror, f);
+    for (const f of data.files) {
+      const have = local.get(heldSums.get(f)!);
+      if (have === undefined) { await netFetch(remote, mirror, f); continue; }
+      const to = join(mirror, ...f.split('/'));
+      mkdirSync(dirname(to), { recursive: true });
+      copyFileSync(have, to);
+    }
   }
 
   const result = await authorMpcKit({ ...req, root: mirror });
@@ -262,13 +285,22 @@ export async function netAuthorKit(remote: RemoteCard, mirror: string, req: Omit
   const dataDir = join(dir, dataName);
   const samples = readdirSync(dataDir).filter((f) => statSync(join(dataDir, f)).isFile()).sort();
   try {
+    // A sample the unit already holds under this name with these bytes stays where it is.
+    const send: string[] = [];
+    for (const f of samples) {
+      const there = heldSums.get(`${rel}/${dataName}/${f}`);
+      if (there === undefined || there !== await sha256File(join(dataDir, f))) send.push(f);
+    }
+    const kept = new Set(samples.map((f) => `${rel}/${dataName}/${f}`));
     await remote.put(
       [
-        ...samples.map((f) => ({ rel: `${rel}/${dataName}/${f}`, from: join(dataDir, f) })),
+        ...send.map((f) => ({ rel: `${rel}/${dataName}/${f}`, from: join(dataDir, f) })),
         { rel: result.file, from: join(mirror, ...result.file.split('/')) },
       ],
-      { remove: occupied ? [...heldTracks, ...(hasData ? [`${rel}/${dataName}`] : [])] : [] },
+      // The old track file, and whatever the old kit held that the new one does not.
+      { remove: [...heldTracks, ...[...heldSums.keys()].filter((f) => !kept.has(f)), ...heldDirs] },
     );
+    if (send.length < samples.length) result.samplesKept = samples.length - send.length;
   } finally {
     for (const t of tracks) rmSync(join(dir, t), { force: true });
     rmSync(dataDir, { recursive: true, force: true });

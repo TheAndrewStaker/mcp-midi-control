@@ -1200,9 +1200,21 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     const kept = again.backedUp ?? '';
     check('net kit: replacing copies the old kit to the backup folder first',
       kept !== '' && existsSync(join(kept, 'Net Kit.xtd')) && readFileSync(join(kept, 'Net Kit_[TrackData]', 'Snare.wav')).equals(wav(300)), kept);
-    check('net kit: the old kit is deleted in the same step as the new one lands',
-      puts[1]?.remove.join('|') === 'Projects/_Tests/Net Kit.xtd|Projects/_Tests/Net Kit_[TrackData]'
-      && readFileSync(abs('Projects/_Tests/Net Kit_[TrackData]/Snare.wav')).equals(wav(999)), JSON.stringify(puts[1]?.remove));
+    check('net kit: replacing sends only the samples that changed, and removes the old track file in the same step',
+      puts[1]?.remove.join('|') === 'Projects/_Tests/Net Kit.xtd'
+      && puts[1].rels.join('|') === 'Projects/_Tests/Net Kit_[TrackData]/Snare.wav|Projects/_Tests/Net Kit.xtd' && again.samplesKept === 2
+      && readFileSync(abs('Projects/_Tests/Net Kit_[TrackData]/Snare.wav')).equals(wav(999))
+      && readFileSync(abs('Projects/_Tests/Net Kit_[TrackData]/Kick_v1.wav')).equals(wav(100)), JSON.stringify(puts[1]));
+    check('net kit: the backup holds the samples that were not fetched too', readFileSync(join(kept, 'Net Kit_[TrackData]', 'Kick_v2.wav')).equals(wav(200)));
+
+    // A kit rewritten from a folder that lost a sample: the sample it no longer uses leaves the unit.
+    rmSync(join(src, 'Snare.wav'));
+    const fewer = await netAuthorKit(remote, mirror, { ...req, confirmOverwrite: true });
+    check('net kit: a sample the new kit does not use is deleted from the unit, and nothing else is sent but the track file',
+      puts[2]?.rels.join('|') === 'Projects/_Tests/Net Kit.xtd'
+      && puts[2].remove.join('|') === 'Projects/_Tests/Net Kit.xtd|Projects/_Tests/Net Kit_[TrackData]/Snare.wav'
+      && !existsSync(abs('Projects/_Tests/Net Kit_[TrackData]/Snare.wav')) && fewer.samplesKept === 2
+      && readFileSync(join(fewer.backedUp ?? '', 'Net Kit_[TrackData]', 'Snare.wav')).equals(wav(999)), JSON.stringify(puts[2]));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -71,6 +71,8 @@ export interface MpcKitResult {
   skipped: string[];
   /** Folder the replaced kit was copied to. */
   backedUp?: string;
+  /** Over the network: samples the unit already held byte for byte, so they were not sent again. */
+  samplesKept?: number;
   /** How a keygroup's takes became layers. */
   mode?: KeygroupMode;
   /** A keygroup's amp release, seconds. */
