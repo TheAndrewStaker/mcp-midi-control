@@ -682,6 +682,10 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
             + ` on ${out.level.notes.map(noteName).join(' ')} at velocity 100, velocity 64 ${(out.level.v100 - out.level.v64).toFixed(1)} dB under`
             + ` (program volume ${out.level.volume}, velocity sensitivity ${out.level.velocitySensitivity}).`
           : out.levelSkipped !== undefined ? ` Not leveled: ${out.levelSkipped}.` : '';
+        const gap = out.pitchGap;
+        const pitch = gap !== undefined
+          ? ` CHECK THE OCTAVE: the samples measure ${Math.abs(gap.octaves)} octave(s) ${gap.octaves < 0 ? 'below' : 'above'} their file numbers (the one numbered ${String(gap.named).padStart(3, '0')} sounds near note ${gap.sounding}, ${noteName(gap.sounding)}), and the kit puts each on the key its number names. ${gap.octaves > 0 ? 'Nothing sounds at the numbered pitch, so the numbers are wrong: rename the files to the notes they sound and write it again.' : 'A bass or guitar named an octave up reads this way, and so does a sound with a lower octave layered in, which is correctly numbered. Rename the files only if the instrument is known to sound lower; otherwise leave it.'}`
+          : '';
         const size = `${out.samples} sample(s), ${(out.sampleBytes / 1e6).toFixed(1)} MB (${out.formats.join('; ')})`;
         return {
           ok: true,
@@ -698,6 +702,7 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
             ? `DRY RUN, nothing written: ${out.file} would be ${what}, ${size}.`
             : `Wrote ${out.file}: ${what}, ${size}. On the MPC: Browser > open that folder > select it > LOAD (replaces the selected track's instrument). Needs MPC OS 3.9 or later. Confirm by ear.`)
             + leveled
+            + pitch
             + (out.samplesKept !== undefined ? ` ${out.samplesKept} sample(s) were already on the card unchanged and were not sent again.` : '')
             + (out.skipped.length > 40 ? ` ${out.skipped.length} files were left out; the first 40 are listed.` : ''),
         };

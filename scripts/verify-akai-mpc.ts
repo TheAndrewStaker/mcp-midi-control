@@ -1308,6 +1308,29 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
     const bothKit = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Keys-Both', folder: both, backupRoot: join(work, 'hist'), dryRun: true });
     check('level: a set with velocity layers and takes is laid out by velocity, and the unused takes are named', bothKit.mode === 'velocity' && bothKit.samples === 2 && bothKit.skipped.length === 2, JSON.stringify([bothKit.mode, bothKit.samples, bothKit.skipped]));
 
+    // Octave check: samples that sound whole octaves from their file numbers are reported, never moved.
+    {
+      const { octaveGap, soundingNote } = await import('@mcp-midi-control/akai-mpc/codec/samplePitch.js');
+      const sine = (midi: number): Float64Array => Float64Array.from(tone(440 * 2 ** ((midi - 69) / 12), 0.5, 1, 44100));
+      let seed = 12345;
+      const hiss = Float64Array.from({ length: 44100 }, () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; });
+      const read = [28, 60, 96].map((m) => soundingNote(sine(m), 44100) ?? NaN);
+      check('pitch: a tone reads as its own note, low, middle and high', read.every((r, i) => Math.abs(r - [28, 60, 96][i]) < 0.1), read.join(' '));
+      check('pitch: silence and noise give no reading', soundingNote(new Float64Array(44100), 44100) === undefined
+        && soundingNote(hiss, 44100) === undefined);
+      const at = (d: number[]): { named: number; sounding: number }[] => d.map((x, i) => ({ named: 40 + i, sounding: 40 + i + x }));
+      check('pitch: most readings an octave low is an octave gap, one stray reading allowed', octaveGap(at([-12, -11.9, -12.1, -12, 0])) === -1 && octaveGap(at([24.2, 24.3, 24.1])) === 2);
+      check('pitch: at pitch, too few readings, or no steady answer is no gap',
+        octaveGap(at([0, 0.1, -0.1])) === undefined && octaveGap(at([-12, -12])) === undefined && octaveGap(at([-12, 0, -12, 0, -12])) === undefined && octaveGap(at([-7, -7, -7])) === undefined);
+      const low = join(work, 'low');
+      mkdirSync(low);
+      for (const midi of [40, 52, 64]) writeFileSync(join(low, `Low_${String(midi).padStart(3, '0')}_v1.wav`), pcm16(tone(440 * 2 ** ((midi - 12 - 69) / 12), 0.5, 2, 44100)));
+      const flagged = await authorMpcKit({ root: card, location: 'Expansions/L', name: 'Bass-Octave Test', folder: low, backupRoot: join(work, 'hist'), dryRun: true });
+      check('pitch: a kit whose samples sound an octave under their numbers says so, with an example',
+        JSON.stringify(flagged.pitchGap) === '{"octaves":-1,"named":40,"sounding":28}', JSON.stringify(flagged.pitchGap));
+      check('pitch: a kit at pitch says nothing', made.pitchGap === undefined);
+    }
+
     // The render the plan rests on: unity volume, one layer, is the sample itself.
     const one = { mixable: { volume: VOLUME_UNITY }, keygroup: { numKeygroups: 1 }, drum: { instruments: [{ lowNote: 0, highNote: 127, zonePlayTime: 1, mixable: { volume: VOLUME_UNITY },
       layersv: [{ sampleName: 'a', sampleFile: 'a.wav', velocityStart: 0, velocityEnd: 127, volume: { gainCoefficient: 1 } }] }] } };

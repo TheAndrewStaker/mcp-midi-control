@@ -29,6 +29,7 @@ import { drumTrackFile } from '../codec/drumTrack.js';
 import { keygroupsFromSamples, parseSampleName, type KeygroupMode, type SampleFile } from '../codec/keygroupLayout.js';
 import { levelClass, stockRelease } from '../codec/keygroupFamily.js';
 import { headSeconds, LEVEL_RATE, planLevel, TARGET_LUFS, VELOCITY_DROP_DB, type LevelPlan, type LevelProgram, type SampleHead } from '../codec/keygroupLevel.js';
+import { octaveGap, soundingNote, type PitchReading } from '../codec/samplePitch.js';
 import { readWavHead } from '../codec/wavAudio.js';
 import { envKnob, keygroupTrackFile } from '../codec/keygroupTrack.js';
 import { parseTrackFile, serializeTrackFile, TRACK_DATA_SUFFIX, TRACK_FILE_EXT, trackFileText } from '../codec/trackFile.js';
@@ -83,6 +84,8 @@ export interface MpcKitResult {
   level?: LevelPlan & { targetLufs: number; velocityDropDb: number };
   /** Why a keygroup was not leveled. */
   levelSkipped?: string;
+  /** A keygroup whose samples all sound whole octaves away from their file numbers. */
+  pitchGap?: { octaves: number; named: number; sounding: number };
   /** One line per distinct audio format among the samples. */
   formats: string[];
 }
@@ -166,6 +169,38 @@ function keygroupMode(wavs: readonly SourceWav[]): KeygroupMode {
   return 'velocity';
 }
 
+const PITCH_SAMPLES = 7;
+
+/** Reads up to seven samples across the range (loudest layer, first take) and reports a whole-octave gap most of them share. */
+function keygroupPitchGap(wavs: readonly SourceWav[]): MpcKitResult['pitchGap'] {
+  const byNote = new Map<number, { velocity: number; take: number; path: string }>();
+  for (const w of wavs) {
+    const p = parseSampleName(w.name);
+    if (p === undefined) continue;
+    const held = byNote.get(p.note);
+    if (held === undefined || p.velocity > held.velocity || (p.velocity === held.velocity && p.roundRobin < held.take)) {
+      byNote.set(p.note, { velocity: p.velocity, take: p.roundRobin, path: w.path });
+    }
+  }
+  const notes = [...byNote.keys()].sort((a, b) => a - b);
+  const picks = [...new Set(Array.from({ length: PITCH_SAMPLES }, (_x, i) => notes[Math.floor((i * (notes.length - 1)) / (PITCH_SAMPLES - 1))]))];
+  const readings: PitchReading[] = [];
+  for (const named of picks) {
+    let sounding: number | undefined;
+    try {
+      const [l, r] = readWavHead(byNote.get(named)!.path, 0.85, LEVEL_RATE);
+      sounding = soundingNote(l.map((v, i) => (v + r[i]) / 2), LEVEL_RATE);
+    } catch (e) {
+      if (!(e instanceof RangeError)) throw e;
+    }
+    if (sounding !== undefined) readings.push({ named, sounding });
+  }
+  const octaves = octaveGap(readings);
+  if (octaves === undefined) return undefined;
+  const example = readings.find((r) => Math.abs(r.sounding - r.named - octaves * 12) <= 0.5)!;
+  return { octaves, named: example.named, sounding: Math.round(example.sounding) };
+}
+
 /** Where on the volume a kit goes: the absolute folder under `root`, and the same path relative to it. */
 export function destination(root: string, location: string): { dir: string; rel: string } {
   const parts = location.replace(/\\/g, '/').split('/').map((p) => p.trim()).filter((p) => p !== '');
@@ -202,6 +237,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
   let mode: KeygroupMode | undefined;
   let level: MpcKitResult['level'];
   let levelSkipped: string | undefined;
+  let pitchGap: MpcKitResult['pitchGap'];
   const stock = stockRelease(name);
   const release = req.release ?? stock.release;
   if (!(release >= 0.001 && release <= 30)) throw new MpcKitError('bad_request', `release ${req.release} is not a time the MPC holds (0.001 to 30 seconds).`);
@@ -243,6 +279,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
         if (!(e instanceof RangeError || e instanceof SyntaxError)) throw e;
         levelSkipped = (e as Error).message;
       }
+      pitchGap = keygroupPitchGap(wavs);
       assigned = layout.keygroups.length;
       skipped = layout.skipped.map((s) => `${s}: not named <prefix>_<nnn>_v<k>[_rr<j>]`);
     } else {
@@ -277,6 +314,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
     ...(mode !== undefined ? { mode, release, releaseBasis: req.release !== undefined ? 'as asked' : stock.basis } : {}),
     ...(level !== undefined ? { level } : {}),
     ...(levelSkipped !== undefined ? { levelSkipped } : {}),
+    ...(pitchGap !== undefined ? { pitchGap } : {}),
     formats: [...new Set(wavs.filter((w) => copies.some((c) => c.from === w.path)).map((w) => formatLine(w.info)))],
   };
 
