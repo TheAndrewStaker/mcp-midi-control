@@ -8,7 +8,9 @@
  * each read for `keygroup.synthSection.ampEnvelope.Release` and converted with
  * the knob scale measured on a One G2. Spread within a family is wide (pads
  * run 0.03 to 2.9 s), so this is a starting point that sits with stock
- * content, not a rule; `release` overrides it.
+ * content, not a rule; `release` overrides it. For the same reason the value
+ * a kit gets is the median rounded (0.098 s becomes 0.1 s): the third digit
+ * says nothing when the family itself spans two orders of magnitude.
  *
  * Akai ships no mallet, wind or choir keygroups. Those names map to the
  * nearest stock family and say so in `basis`.
@@ -16,8 +18,10 @@
 export type KeygroupFamily = 'bass' | 'synth' | 'pad' | 'lead' | 'pluck' | 'string' | 'keys' | 'guitar' | 'brass' | 'sfx';
 
 interface StockFamily {
-  /** Median release, seconds. */
+  /** The release a kit of this family gets, seconds: the median rounded to a value a person can read off. */
   release: number;
+  /** Median release of the stock keygroups, seconds. */
+  median: number;
   /** Stock keygroups measured. */
   count: number;
   /** Akai's prefix for the family. */
@@ -25,20 +29,20 @@ interface StockFamily {
 }
 
 export const STOCK_FAMILY: Readonly<Record<KeygroupFamily, StockFamily>> = {
-  bass: { release: 0.087, count: 39, label: 'Bass' },
-  synth: { release: 0.068, count: 35, label: 'Synth' },
-  pad: { release: 0.661, count: 25, label: 'Pad' },
-  lead: { release: 0.025, count: 22, label: 'Lead' },
-  pluck: { release: 0.375, count: 14, label: 'Pluck' },
-  string: { release: 0.166, count: 9, label: 'String' },
-  keys: { release: 0.098, count: 8, label: 'Keys' },
-  guitar: { release: 0.141, count: 3, label: 'Guitar' },
-  brass: { release: 0.085, count: 2, label: 'Brass' },
-  sfx: { release: 0.087, count: 2, label: 'SFX' },
+  bass: { release: 0.09, median: 0.087, count: 39, label: 'Bass' },
+  synth: { release: 0.07, median: 0.068, count: 35, label: 'Synth' },
+  pad: { release: 0.65, median: 0.661, count: 25, label: 'Pad' },
+  lead: { release: 0.025, median: 0.025, count: 22, label: 'Lead' },
+  pluck: { release: 0.4, median: 0.375, count: 14, label: 'Pluck' },
+  string: { release: 0.15, median: 0.166, count: 9, label: 'String' },
+  keys: { release: 0.1, median: 0.098, count: 8, label: 'Keys' },
+  guitar: { release: 0.15, median: 0.141, count: 3, label: 'Guitar' },
+  brass: { release: 0.09, median: 0.085, count: 2, label: 'Brass' },
+  sfx: { release: 0.09, median: 0.087, count: 2, label: 'SFX' },
 };
 
-/** Median release of all 160 stock keygroups, for a name that fits no family. */
-export const STOCK_RELEASE_ALL = 0.107;
+/** For a name that fits no family: the median release of all 160 stock keygroups (0.107 s), rounded. */
+export const STOCK_RELEASE_ALL = 0.1;
 const STOCK_COUNT_ALL = 160;
 
 /** Words that place a name in a family. The first group is Akai's own prefix; the rest are near kin. */
@@ -87,12 +91,12 @@ export function stockRelease(name: string): StockRelease {
       if (word === undefined) continue;
       const f = STOCK_FAMILY[family];
       const near = own.includes(word) ? '' : `, the nearest stock family to "${word}"`;
-      return { release: f.release, family, basis: `median of Akai's ${f.count} stock ${f.label} keygroups${near}` };
+      return { release: f.release, family, basis: `median of Akai's ${f.count} stock ${f.label} keygroups, rounded${near}` };
     }
     return undefined;
   };
   const all = (own: readonly string[], kin: readonly string[]): readonly string[] => [...own, ...kin];
   return (prefix !== undefined ? hit((own, kin) => all(own, kin).find((w) => w === prefix)) : undefined)
     ?? hit((own, kin) => all(own, kin).find((w) => words.includes(w)))
-    ?? { release: STOCK_RELEASE_ALL, basis: `median of all ${STOCK_COUNT_ALL} Akai stock keygroups (the name names no instrument family)` };
+    ?? { release: STOCK_RELEASE_ALL, basis: `median of all ${STOCK_COUNT_ALL} Akai stock keygroups, rounded (the name names no instrument family)` };
 }
