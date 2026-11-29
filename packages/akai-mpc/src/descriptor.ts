@@ -681,6 +681,11 @@ export function createMpcDescriptor(config: MpcConfig): DeviceDescriptor {
           ? ` Leveled to the MPC standard: ${out.level.capped ? `${out.level.v100.toFixed(1)} LUFS, short of the ${out.level.targetLufs} target even at full program volume (the samples are quiet)` : `${out.level.targetLufs} LUFS`}`
             + ` on ${out.level.notes.map(noteName).join(' ')} at velocity 100, velocity 64 ${(out.level.v100 - out.level.v64).toFixed(1)} dB under`
             + ` (program volume ${out.level.volume}, velocity sensitivity ${out.level.velocitySensitivity}).`
+          : out.drumLevel !== undefined
+            ? ` Leveled to the MPC standard: its ${out.drumLevel.method} read ${out.drumLevel.after.toFixed(1)} LUFS (Akai's kits read ${out.drumLevel.targetLufs.toFixed(1)}), ${out.drumLevel.gainDb >= 0 ? 'up' : 'down'} ${Math.abs(out.drumLevel.gainDb).toFixed(1)} dB (program volume ${out.drumLevel.volume})`
+              + `${out.drumLevel.heldBackDb > 0.05 ? `, ${out.drumLevel.heldBackDb.toFixed(1)} dB short because its loudest hits would clip` : ''}`
+              + `${out.drumLevel.padsMoved > 0 ? `; ${out.drumLevel.padsMoved} pad(s) moved toward where Akai's kits put that role` : ''}`
+              + `${out.drumLevel.padsTrimmed > 0 ? `; ${out.drumLevel.padsTrimmed} pad(s) set individually to stay under clipping or reach the level` : ''}. Pads keep their balance against each other.`
           : out.levelSkipped !== undefined ? ` Not leveled: ${out.levelSkipped}.` : '';
         const gap = out.pitchGap;
         const pitch = gap !== undefined

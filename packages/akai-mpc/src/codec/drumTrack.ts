@@ -50,6 +50,8 @@ export type DrumTrackPad = Omit<XpmPad, 'layers'> & { layers?: readonly DrumTrac
 export interface DrumTrackOptions {
   /** Seeds the drawn seeds. Default: the name. */
   seed?: string;
+  /** Program volume as a fader field value (0.707946 is 0 dB). Default: the unit's own. */
+  volume?: number;
 }
 
 interface Template { track: PyObject; instrument: PyObject; layer: PyObject; clip: PyObject }
@@ -107,6 +109,7 @@ export function drumTrack(name: string, pads: ReadonlyMap<number, DrumTrackPad>,
   const program = track.program as PyObject;
   putTyped(track, 'name', name);
   putTyped(program, 'name', name);
+  if (opts.volume !== undefined) putTyped(program, 'mixable.volume', unit('program volume', opts.volume));
 
   const rng = new PyRandom(opts.seed ?? name);
   const pool = new SamplePool();

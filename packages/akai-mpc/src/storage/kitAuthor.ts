@@ -34,6 +34,7 @@ import { readWavHead } from '../codec/wavAudio.js';
 import { envKnob, keygroupTrackFile } from '../codec/keygroupTrack.js';
 import { parseTrackFile, serializeTrackFile, TRACK_DATA_SUFFIX, TRACK_FILE_EXT, trackFileText } from '../codec/trackFile.js';
 import { readWavInfo, type WavInfo } from '../codec/wavInfo.js';
+import { DRUM_HEAD_S, hitLevel, planDrumLevel, type DrumLevelPlan, type PadReading } from '../codec/drumLevel.js';
 
 export type MpcKitKind = 'drum' | 'keygroup';
 
@@ -82,7 +83,9 @@ export interface MpcKitResult {
   releaseBasis?: string;
   /** A keygroup's loudness, set to the standard official MPC instruments read at. */
   level?: LevelPlan & { targetLufs: number; velocityDropDb: number };
-  /** Why a keygroup was not leveled. */
+  /** A drum kit's loudness, set to the standard Akai's own kits read at. */
+  drumLevel?: Omit<DrumLevelPlan, 'padVolumes' | 'roleMoves'> & { padsMoved: number; padsTrimmed: number };
+  /** Why a kit was not leveled. */
   levelSkipped?: string;
   /** A keygroup whose samples all sound whole octaves away from their file numbers. */
   pitchGap?: { octaves: number; named: number; sounding: number };
@@ -236,6 +239,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
   let skipped: string[];
   let mode: KeygroupMode | undefined;
   let level: MpcKitResult['level'];
+  let drumLevel: MpcKitResult['drumLevel'];
   let levelSkipped: string | undefined;
   let pitchGap: MpcKitResult['pitchGap'];
   const stock = stockRelease(name);
@@ -285,6 +289,31 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
     } else {
       const layout = drumPadsFromSamples(wavs, asked ? req.pads : undefined);
       built = drumTrackFile(name, layout.pads);
+      // Level it: read every pad's hardest hit from its own samples, then build again with the program and
+      // pad volumes that put the kit where Akai's own kits sit.
+      try {
+        const byName = new Map(wavs.map((w) => [w.name, w]));
+        const readings: PadReading[] = [];
+        for (const [pad, spec] of layout.pads) {
+          const layers = spec.layers ?? [];
+          const together = (spec.zonePlay ?? 1) === 1;
+          const sounding = together ? layers.filter((l) => (l.velocity?.[1] ?? 127) >= 127) : layers;
+          if (sounding.length === 0) continue;
+          const parts = sounding.map((l) => {
+            const w = byName.get(l.sample)!;
+            return { audio: readWavHead(w.path, DRUM_HEAD_S, w.info.sampleRate), rate: w.info.sampleRate, gain: l.volume ?? 1 };
+          });
+          readings.push({ pad, ...(spec.role !== undefined ? { role: spec.role } : {}), ...hitLevel(parts, together) });
+        }
+        const plan = planDrumLevel(readings);
+        const leveled = new Map([...layout.pads].map(([pad, spec]) => [pad, plan.padVolumes.has(pad) ? { ...spec, volume: plan.padVolumes.get(pad)! } : spec]));
+        built = drumTrackFile(name, leveled, { volume: plan.volume });
+        const { padVolumes, roleMoves, ...rest } = plan;
+        drumLevel = { ...rest, padsMoved: roleMoves.size, padsTrimmed: padVolumes.size - [...roleMoves.keys()].filter((p) => padVolumes.has(p)).length };
+      } catch (e) {
+        if (!(e instanceof RangeError || e instanceof SyntaxError)) throw e;
+        levelSkipped = (e as Error).message;
+      }
       assigned = [...layout.pads.values()].filter((p) => (p.layers?.length ?? 0) > 0).length;
       skipped = layout.skipped;
     }
@@ -313,6 +342,7 @@ export async function authorMpcKit(req: MpcKitRequest): Promise<MpcKitResult> {
     skipped,
     ...(mode !== undefined ? { mode, release, releaseBasis: req.release !== undefined ? 'as asked' : stock.basis } : {}),
     ...(level !== undefined ? { level } : {}),
+    ...(drumLevel !== undefined ? { drumLevel } : {}),
     ...(levelSkipped !== undefined ? { levelSkipped } : {}),
     ...(pitchGap !== undefined ? { pitchGap } : {}),
     formats: [...new Set(wavs.filter((w) => copies.some((c) => c.from === w.path)).map((w) => formatLine(w.info)))],

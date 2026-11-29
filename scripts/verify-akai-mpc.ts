@@ -1108,6 +1108,45 @@ check('fader: 1.0 is +6 dB (the 40 log10 law)', Math.abs(xpmVolumeToDb(1.0) - 6.
   check('net card: its root is told apart from a drive', cfg !== undefined && isNetRoot(netCardLabel(cfg)) && !isNetRoot('D:\\') && netCardLabel(cfg) === 'ssh://root@10.0.0.5/media/MPCSD');
 
 
+  // Drum kit leveling: the reading, and the plan against the numbers the bounced library was leveled to.
+  {
+    const { loudestWindow, hitLevel, planDrumLevel, DRUM_TARGET } = await import('@mcp-midi-control/akai-mpc/codec/drumLevel.js');
+    const tone = (amp: number, seconds: number): Float64Array => Float64Array.from({ length: Math.round(48000 * seconds) }, (_x, i) => amp * Math.sin((2 * Math.PI * 997 * i) / 48000));
+    const full = loudestWindow([tone(1, 1), tone(1, 1)], 48000);
+    check('drum level: a full-scale 997 Hz tone on both sides reads 0 LUFS', Math.abs(full) < 0.05, String(full));
+    const short = loudestWindow([tone(1, 0.1), tone(1, 0.1)], 48000);
+    check('drum level: a hit half the window long reads 3 dB under', Math.abs(short - (full - 3.01)) < 0.1, String(short));
+    const a = { audio: [tone(0.5, 0.5), tone(0.5, 0.5)] as [Float64Array, Float64Array], rate: 48000, gain: 1 };
+    const both = hitLevel([a, a], true);
+    const turn = hitLevel([a, { ...a, gain: 0.5 }], false);
+    check('drum level: layers that sound together add, takes played in turn average', Math.abs(both.level - (full - 0.0)) < 0.1 && Math.abs(both.peakDb) < 0.01
+      && Math.abs(turn.level - (full - 6.02 + 10 * Math.log10((1 + 0.25) / 2))) < 0.1 && Math.abs(turn.peakDb + 6.02) < 0.01, JSON.stringify([both, turn]));
+    let mixed = '';
+    try { hitLevel([a, { ...a, rate: 44100 }], true); } catch (e) { mixed = (e as Error).message; }
+    check('drum level: layers at different rates are refused', /different sample rates/.test(mixed), mixed);
+
+    const plain = planDrumLevel([1, 2, 3, 4, 5].map((pad) => ({ pad, level: -20 + pad, peakDb: -12 })));
+    check('drum level: a kit with no roles puts its loudest pads on the standard with program volume alone',
+      plain.method === 'loudest pads' && plain.targetLufs === DRUM_TARGET.kit && Math.abs(plain.before - -15.4) < 1e-9 && Math.abs(plain.after - DRUM_TARGET.kit) < 0.001
+      && plain.padVolumes.size === 0 && Math.abs(plain.volume - 0.707946 * 10 ** (3.08 / 40)) < 1e-6, JSON.stringify({ ...plain, padVolumes: [...plain.padVolumes] }));
+    const kit = planDrumLevel([
+      { pad: 1, role: 'kick', level: -8, peakDb: -3 }, { pad: 2, role: 'snare', level: -12, peakDb: -4 },
+      { pad: 3, role: 'hat', level: -9, peakDb: -6 }, { pad: 4, role: 'clap', level: -2, peakDb: -1 },
+    ]);
+    // The hat sits 1 dB under the kick; Akai's middle half ends 8.5 under, so it comes down to 5.5 under. The clap is left.
+    check('drum level: a kick and snare kit is read by them, and a role far outside Akai\'s range comes back to its edge',
+      kit.method === 'kick and snare' && Math.abs(kit.before - -10) < 1e-9 && Math.abs(kit.gainDb - (DRUM_TARGET.core + 10)) < 1e-9 && Math.abs(kit.after - DRUM_TARGET.core) < 0.001
+      && [...kit.roleMoves].length === 1 && Math.abs(kit.roleMoves.get(3)! - -4.5075) < 1e-9 && kit.padVolumes.size === 1
+      && Math.abs(kit.padVolumes.get(3)! - 0.707946 * 10 ** (-4.5075 / 40)) < 1e-6, JSON.stringify({ ...kit, padVolumes: [...kit.padVolumes], roleMoves: [...kit.roleMoves] }));
+    const hot = planDrumLevel([{ pad: 1, level: -30, peakDb: -2 }, { pad: 2, level: -31, peakDb: -9 }]);
+    check('drum level: a quiet kit whose hits are already near full scale stops short of clipping', Math.abs(hot.gainDb - 1.9) < 1e-9 && hot.heldBackDb > 15 && hot.padVolumes.size === 0, JSON.stringify({ ...hot, padVolumes: [...hot.padVolumes] }));
+    const perc = planDrumLevel([{ pad: 1, role: 'perc', level: -12.2, peakDb: -6 }]);
+    check('drum level: a kit within half a dB is left alone; percussion has its own standard', perc.gainDb === 0 && perc.volume === 0.707946 && perc.targetLufs === DRUM_TARGET.percussion, JSON.stringify(perc.gainDb));
+    let silent = '';
+    try { planDrumLevel([{ pad: 1, level: -Infinity, peakDb: -Infinity }]); } catch (e) { silent = (e as Error).message; }
+    check('drum level: a silent kit is refused', /no pad makes a sound/.test(silent), silent);
+  }
+
   // Finding the unit: the announcement a One G2 (3.10.1) sent on 2026-11-29, identifiers replaced.
   {
     const { buildQuery, parseAnswer, isMpc } = await import('@mcp-midi-control/akai-mpc/storage/netDiscover.js');
