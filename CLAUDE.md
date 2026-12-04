@@ -34,7 +34,7 @@ outside the committed tree. Committed `docs/` files cover MCP-server
 architecture and contract (ARCHITECTURE.md, BLOCK-PARAMS.md,
 PROJECT-VISION.md, SAFE-EDIT-WORKFLOW.md, etc.). Protocol RE (per-device
 SYSEX-MAP, capture guides, Ghidra scripts, encoding-primitive corpus) lives in
-the [`fractal-midi`](https://github.com/alakahil/mcp-midi-control/tree/main/packages/fractal-midi)
+the [`fractal-midi`](https://github.com/TheAndrewStaker/mcp-midi-control/tree/main/packages/fractal-midi)
 codec package under `packages/fractal-midi/docs/`.
 
 ## Shipping bar: evidence, not hardware (read this before deferring anything)
@@ -185,11 +185,11 @@ Each entry has full evidence and scope in the primitives corpus. Grep before re-
 
 ### Param-coverage audit reflex
 
-When grepping `fractal-midi/src/<device>/params.ts` to confirm a param is registered, the registered name often differs from the Blocks Guide / Owner's Manual spelling (renamed for AM4-Edit / front-panel UI-label match). Re-grep using the device's short canonical spellings (`_sw`, `_fb`, `preamp_*`, `nfb_*`, `in_*`) before opening a "missing param" investigation. Full known-divergence table: [`fractal-midi/docs/devices/am4/param-rename-audit.md`](https://github.com/alakahil/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/am4/param-rename-audit.md).
+When grepping `fractal-midi/src/<device>/params.ts` to confirm a param is registered, the registered name often differs from the Blocks Guide / Owner's Manual spelling (renamed for AM4-Edit / front-panel UI-label match). Re-grep using the device's short canonical spellings (`_sw`, `_fb`, `preamp_*`, `nfb_*`, `in_*`) before opening a "missing param" investigation. Full known-divergence table: [`fractal-midi/docs/devices/am4/param-rename-audit.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/am4/param-rename-audit.md).
 
 ## AM4 SysEx, quick facts
 
-Full envelope, checksum, function-byte table, and capture-cited decodes live in **[`fractal-midi/docs/devices/am4/SYSEX-MAP.md`](https://github.com/alakahil/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/am4/SYSEX-MAP.md)**. The basics:
+Full envelope, checksum, function-byte table, and capture-cited decodes live in **[`fractal-midi/docs/devices/am4/SYSEX-MAP.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/am4/SYSEX-MAP.md)**. The basics:
 
 - **Model byte:** `0x15`. Envelope: `F0 00 01 74 15 [fn] [...] [cksum] F7`.
 - **Checksum:** `bytes.reduce((a,b)=>a^b,0) & 0x7F` over `F0`..last payload byte.
@@ -316,7 +316,7 @@ Three rules that keep being relearned:
 
 ## File Conventions
 - All `.syx` binary samples + USB captures + decoded analysis go in `samples/`; **the entire directory is gitignored**. Treat as local debug scratch.
-- Reverse-engineering notes live in [`fractal-midi/docs/devices/<device>/SYSEX-MAP.md`](https://github.com/alakahil/mcp-midi-control/tree/main/packages/fractal-midi/docs/devices) (codec-domain).
+- Reverse-engineering notes live in [`fractal-midi/docs/devices/<device>/SYSEX-MAP.md`](https://github.com/TheAndrewStaker/mcp-midi-control/tree/main/packages/fractal-midi/docs/devices) (codec-domain).
 - Block parameter tables live in `docs/BLOCK-PARAMS.md` (MCP contract docs).
 - Sniffing session logs go in the maintainer's private session log.
 - Tests that require hardware are in `tests/integration/` and skipped in CI.

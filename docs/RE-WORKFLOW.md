@@ -138,7 +138,7 @@ the few shapes neither covers.
   AxeEdit II binary too: `SeekParamTablesII.java` direct-pattern-scan
   recovers 1,113 paramId/symbol entries at 99% indexed-symbol coverage.
   See
-  [`fractal-midi/docs/research/ghidra-mining-workflow.md`](https://github.com/alakahil/mcp-midi-control/blob/main/packages/fractal-midi/docs/research/ghidra-mining-workflow.md).
+  [`fractal-midi/docs/research/ghidra-mining-workflow.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/research/ghidra-mining-workflow.md).
   - **Enum VALUE tables (wire-index to option label): harder than it looks;
     the dropdown order is a TRAP and a raw Ghidra scan does not work either.**
     Do NOT transcribe enum option order from an AM4-Edit / AxeEdit dropdown:
@@ -219,7 +219,7 @@ the few shapes neither covers.
 - **Passive capture.** Open the device MIDI input with no editor.
   Axe-Fx II broadcasts state continuously; AM4 is silent and needs
   an active query loop. See
-  [`fractal-midi/docs/research/fractal-broadcast-vs-poll-research.md`](https://github.com/alakahil/mcp-midi-control/blob/main/packages/fractal-midi/docs/research/fractal-broadcast-vs-poll-research.md).
+  [`fractal-midi/docs/research/fractal-broadcast-vs-poll-research.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/research/fractal-broadcast-vs-poll-research.md).
 - **USBPcap + Wireshark.** Captures both directions at the USB-class
   layer when the editor → device direction is needed. The
   maintainer's default for editor-write decode. See `CONTRIBUTING.md`

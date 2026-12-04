@@ -377,7 +377,7 @@ so future sessions don't re-survey:
   the preset binary, Huffman body, CRC, or routing grid.** This is the same
   repo characterized (anonymized as the "Arduino read/navigate library
   (GPL-3.0)") in the codec package's
-  [`community-re-methodology.md`](https://github.com/alakahil/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/axe-fx-ii/community-re-methodology.md);
+  [`community-re-methodology.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/axe-fx-ii/community-re-methodology.md);
   GPL-3.0 means it is read-only-reference for our Apache-2.0 tree, no code lift.
 - **`github.com/rinkashimikito/ampdex`**: React 19 / TypeScript / Vite,
   **MIT**, ~0★, last push 2026-05. Searchable UI over the 331 gen-3 amp-model
