@@ -1161,7 +1161,7 @@ async function readerChecks(): Promise<void> {
       let divErr: unknown;
       try { await FM9_DESCRIPTOR.reader!.getParam(ctx, 'reverb', 'type'); } catch (e) { divErr = e; }
       check(
-        'FM9 get_param(reverb.type) with divergent channels REFUSES (bad_channel)',
+        'FM9 get_param(reverb.type) with divergent channels and no status answer REFUSES (bad_channel)',
         divErr instanceof DispatchError && divErr.code === 'bad_channel',
         divErr instanceof DispatchError ? divErr.code : String(divErr),
       );
@@ -1177,6 +1177,56 @@ async function readerChecks(): Promise<void> {
         'FM9 get_param(reverb.type, channel=B) projects channel B copy (wire 45, not channel A 16)',
         res?.wire_value === 45,
         JSON.stringify(res?.wire_value ?? String(bErr)),
+      );
+    }
+    // Status dump (fn=0x13) frame: id-id-dd triples, dd = bypass | channel<<1 | count<<4.
+    const statusFrame = (entries: { id: number; bypassed: boolean; channel: number }[]): number[] =>
+      broadcastFrame(0x12, 0x13, entries.flatMap((e) => [...enc14(e.id), (e.bypassed ? 1 : 0) | (e.channel << 1) | (4 << 4)]));
+    // (c) no channel + divergent copies + the status read names channel C →
+    // reads channel C's copy and says so (issue #23: "omit to read the active channel").
+    {
+      const conn = mockConnect({
+        responder: (out) => (out[5] === 0x1f ? burstDivergent(0x12) : out[5] === 0x13 ? [statusFrame([{ id: reverbEffectId, bypassed: false, channel: 2 }])] : []),
+        ackLatencyMs: 1,
+      });
+      const ctx = { conn, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+      let res: Awaited<ReturnType<NonNullable<DeviceDescriptor['reader']>['getParam']>> | undefined;
+      let cErr: unknown;
+      try { res = await FM9_DESCRIPTOR.reader!.getParam(ctx, 'reverb', 'type'); } catch (e) { cErr = e; }
+      check(
+        'FM9 get_param(reverb.type) with no channel reads the ACTIVE channel from the status read (C = wire 1)',
+        res?.wire_value === 1 && res?.channel === 'C' && typeof res?.note === 'string',
+        JSON.stringify(res ?? String(cErr)),
+      );
+    }
+    // (d) bypass comes from the status read (per scene), not the bulk param:
+    // issue #23 read ENGAGED for a Drive the panel showed bypassed on scene 1.
+    {
+      const driveEffectId = resolveEffectId('drive', 1);
+      const conn = mockConnect({
+        responder: (out) => (out[5] === 0x13 ? [statusFrame([{ id: driveEffectId, bypassed: true, channel: 0 }])] : []),
+        ackLatencyMs: 1,
+      });
+      const ctx = { conn, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+      let res: Awaited<ReturnType<NonNullable<DeviceDescriptor['reader']>['getParam']>> | undefined;
+      let dErr: unknown;
+      try { res = await FM9_DESCRIPTOR.reader!.getParam(ctx, 'drive', 'bypass'); } catch (e) { dErr = e; }
+      check(
+        'FM9 get_param(drive.bypass) reads the scene bypass from the status read (BYPASSED)',
+        res?.wire_value === 1 && String(res?.display_value).toUpperCase() === 'BYPASSED',
+        JSON.stringify(res ?? String(dErr)),
+      );
+      // get_params takes the same path.
+      const conn2 = mockConnect({
+        responder: (out) => (out[5] === 0x13 ? [statusFrame([{ id: driveEffectId, bypassed: true, channel: 0 }])] : []),
+        ackLatencyMs: 1,
+      });
+      const ctx2 = { conn: conn2, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+      const batch = await FM9_DESCRIPTOR.reader!.getParams!(ctx2, [{ block: 'drive', name: 'bypass' }]);
+      check(
+        'FM9 get_params(drive.bypass) reads the scene bypass from the status read',
+        batch.reads[0]?.wire_value === 1,
+        JSON.stringify(batch),
       );
     }
   }
@@ -1495,6 +1545,23 @@ async function liveGridChecks(): Promise<void> {
     check('FM9 get_preset falls back gracefully when no grid reply (no live_grid)', snap.live_grid === undefined, JSON.stringify(snap.live_grid));
     check('FM9 get_preset fallback sets routing_omitted=true', snap._meta.routing_omitted === true, JSON.stringify(snap._meta.routing_omitted));
     check('FM9 get_preset fallback still polls placed blocks', snap.slots.length > 0, `slots=${snap.slots.length}`);
+  }
+
+  // (b2) FM9 cpu_percent on an EMPTY grid is omitted with a warning (issue #23:
+  //      58 % read against a panel 14.5 %); a populated grid keeps it.
+  {
+    const meterSnap = async (placed: number[]) => {
+      const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte: 0x12, placedEffectIds: placed }), ackLatencyMs: 1 });
+      const ctx = { conn, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+      return FM9_DESCRIPTOR.reader!.getPreset!(ctx);
+    };
+    const full = await meterSnap([58, 66, 70]);
+    const empty = await meterSnap([]);
+    const fullMeters = (full as { live_meters?: { cpu_percent?: number } }).live_meters;
+    const emptyMeters = (empty as { live_meters?: { cpu_percent?: number } }).live_meters;
+    check('FM9 get_preset populated grid: cpu_percent reported', typeof fullMeters?.cpu_percent === 'number', JSON.stringify(fullMeters));
+    check('FM9 get_preset empty grid: live_meters still returned, cpu_percent omitted', emptyMeters !== undefined && emptyMeters.cpu_percent === undefined, JSON.stringify(emptyMeters));
+    check('FM9 get_preset empty grid: a warning says why the CPU is missing', (empty.read_warnings ?? []).some((w) => /empty preset/.test(w) && /14\.5/.test(w)), JSON.stringify(empty.read_warnings));
   }
 
   // (c) amp type-knob applicability (adopted from ai-tone-assistant).
