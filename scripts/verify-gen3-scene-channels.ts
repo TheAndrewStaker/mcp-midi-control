@@ -242,15 +242,32 @@ console.log('Case 6: apply_preset refuses an unknown channel letter before sendi
   check('nothing sent', sent.length === 0, `${sent.length} frame(s)`);
 }
 
-// ── Case 7: no scenes and no landingScene means no scene traffic ──
-console.log('Case 7: apply_preset without scenes sends no scene ops');
+// ── Case 7: no scenes authored: every scene is checked, nothing is written ──
+// The build places Input 1 / Output 1, and a fresh insert can leave them
+// bypassed on scenes the build never selects (FM9 fw 12, issue #23), so the
+// default build walks every scene. A unit that holds them engaged gets no
+// bypass or channel writes.
+console.log('Case 7: apply_preset without scenes walks the scenes but writes nothing');
 {
   const sim = createGen3Sim({ modelByte: GEN3_MODEL_FM3, rows: 4, cols: 12 });
   const result = await writer.applyPreset!(sim.ctx, { slots: [{ slot: { row: 2, col: 2 }, block_type: 'amp' }] });
   const sent = sim.sent.map((s) => s.bytes);
   check('apply ok', result.ok === true, result.warning);
-  // The default build reads the active scene once (SET_SCENE with 0x7F = GET); no scene writes.
-  check('no SET_SCENE / SET_BYPASS writes', ofFn(sent, FN_SET_SCENE).filter((f) => f[6] !== 0x7f).length === 0 && ofFn(sent, FN_SET_BYPASS).length === 0);
+  check('every scene selected', ofFn(sent, FN_SET_SCENE).filter((f) => f[6] !== 0x7f).length >= sim.scenes.length);
+  check('no SET_BYPASS / SET_CHANNEL writes', ofFn(sent, FN_SET_BYPASS).length === 0 && ofFn(sent, FN_SET_CHANNEL).length === 0);
+}
+
+// ── Case 7b: Input / Output come in bypassed: every scene is engaged after ──
+console.log('Case 7b: Input 1 / Output 1 inserted bypassed are engaged on every scene');
+{
+  const sim = createGen3Sim({ modelByte: GEN3_MODEL_FM3, rows: 4, cols: 12, faults: { freshBypassed: new Set([37, 42]) } });
+  const result = await writer.applyPreset!(sim.ctx, {
+    slots: [{ slot: { row: 2, col: 2 }, block_type: 'amp' }],
+    scenes: [{ scene: 1, name: 'Clean', channels: {} }, { scene: 2, name: 'Lead', channels: {} }],
+  });
+  check('apply ok', result.ok === true, result.warning);
+  const silent = sim.scenes.flatMap((m, i) => [37, 42].filter((id) => m.get(id)?.bypassed === true).map((id) => `scene ${i + 1} eid ${id}`));
+  check('no scene has Input 1 or Output 1 bypassed', silent.length === 0, silent.join(', '));
 }
 
 // ── Case 8: Amp 2 on an FM3 (one amp) is refused before sending ──

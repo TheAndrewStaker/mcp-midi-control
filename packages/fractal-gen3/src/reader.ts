@@ -80,6 +80,7 @@ const FM3_MODEL_BYTE = 0x11;
  */
 const FM3_NAMED_CAB_BANKS: ReadonlySet<string> = new Set(['FACTORY 1', 'FACTORY 2', 'LEGACY']);
 import { parsePresetDump, extractPresetName } from './presetDump.js';
+import { readStatus } from './liveGrid.js';
 import { collectPresetDumpFrames } from './presetDumpRead.js';
 import { decodeGen3PresetDump, effectName, Gen3EmptyPresetError } from './presetBody.js';
 import type { Gen3DecodedPreset } from './presetBody.js';
@@ -836,6 +837,68 @@ export function makeReader(opts: {
     };
   }
 
+  /** Memoize one async read so a call pays for it at most once. */
+  function once<T>(f: () => Promise<T>): () => Promise<T> {
+    let p: Promise<T> | undefined;
+    return () => (p ??= f());
+  }
+
+  /**
+   * One param read that knows about scenes, on grid devices:
+   *  - `bypass` is per SCENE, and the block's `bypass` param in the bulk read
+   *    does not follow it: FM9 fw 12 read ENGAGED for a Drive that the panel
+   *    and the stored preset both showed bypassed on scene 1 (issue #23). The
+   *    status dump (fn=0x13) is the read set_bypass and apply_preset already
+   *    verify against, and it matched the panel in the same session, so the
+   *    bypass read comes from there.
+   *  - A value that differs across channels, read with no channel, is read on
+   *    the block's active channel in the active scene (status dump) instead of
+   *    refusing. The tool contract is "omit to read the active channel", and
+   *    issue #23 found that a read could not confirm a scene's channel.
+   * Falls back to the plain param read when the status read has no entry for
+   * the block (not placed, or no answer).
+   */
+  async function readSceneAware(
+    blockSlug: string,
+    name: string,
+    param: { paramId: number; unit: string },
+    effectId: number,
+    channel: string | number | undefined,
+    bulk: () => Promise<Gen3BlockBulkRead>,
+    status: () => Promise<{ effectId: number; bypassed: boolean; channel: number }[] | undefined>,
+  ): Promise<ReadResult> {
+    const gridDevice = codec.modelByte !== VP4_MODEL_ID;
+    if (gridDevice && name === 'bypass') {
+      const entry = (await status())?.find((e) => e.effectId === effectId);
+      if (entry !== undefined) {
+        const wire = entry.bypassed ? 1 : 0;
+        const schema = catalog.blocks[blockSlug]?.params[name];
+        return {
+          block: blockSlug,
+          name,
+          wire_value: wire,
+          display_value: schema !== undefined ? schema.decode(wire) : (entry.bypassed ? 'BYPASSED' : 'ENGAGED'),
+          unit: param.unit as ReadResult['unit'],
+          note: 'Bypass state on the active scene, from the status read.',
+        };
+      }
+    }
+    const dump = await bulk();
+    try {
+      return projectParam(blockSlug, name, param, dump, channel);
+    } catch (err) {
+      if (!(gridDevice && channel === undefined && err instanceof DispatchError && err.code === 'bad_channel')) throw err;
+      const entry = (await status())?.find((e) => e.effectId === effectId);
+      if (entry === undefined) throw err;
+      const active = channelNames[entry.channel] ?? String(entry.channel);
+      return {
+        ...projectParam(blockSlug, name, param, dump, entry.channel),
+        channel: active,
+        note: `No channel given, so channel ${active} was read: the block's active channel on the active scene.`,
+      };
+    }
+  }
+
   const reader: DeviceReader = {
     async getParam(
       ctx: DispatchCtx,
@@ -853,8 +916,9 @@ export function makeReader(opts: {
       // independent contributors; our own FM9 capture returned ordinal-0 names
       // for reverb, amp and drive alike), so it reported e.g. "Small Room" for
       // a Large Hall. PR #24 hardware-confirmed the FM3 bulk projection.
-      const bulk = await collectBlockBulkRead(ctx, codec, effectId, deviceLabel, getResponseTimeoutMs);
-      const result = projectParam(blockSlugIn, name, param, bulk, channel);
+      const status = once(() => readStatus(ctx, codec, getResponseTimeoutMs));
+      const bulkOnce = once(() => collectBlockBulkRead(ctx, codec, effectId, deviceLabel, getResponseTimeoutMs));
+      const result = await readSceneAware(blockSlugIn, name, param, effectId, channel, bulkOnce, status);
       // FM9 cab IR index: the type ordinal names a different IR per bank, so
       // label it from the bank read in the same bulk dump (FM9 fw 12 hardware:
       // Factory 2 #315 = "4x12 1960A 300W 57" on the panel, issue #23).
@@ -865,7 +929,7 @@ export function makeReader(opts: {
         if (bankSchema !== undefined) {
           try {
             const { param: bankParam } = resolveParamOrThrow(blockSlugIn, bankName, deviceLabel);
-            const bank = projectParam(blockSlugIn, bankName, bankParam, bulk, channel).wire_value;
+            const bank = projectParam(blockSlugIn, bankName, bankParam, await bulkOnce(), result.channel ?? channel).wire_value;
             let label: string | undefined;
             if (typeof bank === 'number' && codec.modelByte === FM9_MODEL_BYTE) {
               label = FM9_CAB_ROSTERS_BY_BANK[bank]?.[result.wire_value];
@@ -971,6 +1035,7 @@ export function makeReader(opts: {
       let liveGrid: Gen3GridCellView[] | undefined;
       let placedEffectIds: Set<number> | undefined;
       let liveMeters: Gen3LiveMeters | undefined;
+      let cpuOmittedEmpty = false;
       let activeScene: number | undefined;
       let vp4Structure: Vp4StructureBlob | undefined;
 
@@ -1015,6 +1080,15 @@ export function makeReader(opts: {
             liveMeters = parseGen3LiveMeters(gridFrame);
           } catch {
             // meters absent; not worth a warning (the grid read still succeeded).
+          }
+          // FM9 fw 12 (issue #23): the CPU decode matched the panel on a
+          // populated preset (35 % = 35 %) but read 58 % on an EMPTY preset
+          // whose panel showed 14.5 %. The linear formula cannot go below
+          // 32 %, so on an empty grid it is known wrong: omit it there.
+          if (codec.modelByte === FM9_MODEL_BYTE && liveMeters?.cpu_percent !== undefined && placedEffectIds.size === 0) {
+            const { cpu_percent: _wrong, ...rest } = liveMeters;
+            liveMeters = rest;
+            cpuOmittedEmpty = true;
           }
           // The grid reply proves the device is answering, so a short scene query
           // won't pay a full timeout. (Skipped entirely when the grid read failed,
@@ -1142,8 +1216,11 @@ export function makeReader(opts: {
           (liveMeters.cpu_percent !== undefined
             ? `gen-3 live_meters: cpu_percent (${liveMeters.cpu_percent}%) is the active preset's steady ` +
               'DSP cost (the headroom answer); '
-            : 'gen-3 live_meters: NO cpu_percent on this device. The CPU decode is hardware-falsified on the ' +
-              'Axe-Fx III (it read 72 % against a front-panel 20 %), so read CPU on the unit; do not estimate it. ') +
+            : cpuOmittedEmpty
+              ? 'gen-3 live_meters: NO cpu_percent for an empty preset: on the FM9 the CPU decode reads high ' +
+                'when no block is placed (58 % against a front-panel 14.5 %), so read CPU on the unit. '
+              : 'gen-3 live_meters: NO cpu_percent on this device. The CPU decode is hardware-falsified on the ' +
+                'Axe-Fx III (it read 72 % against a front-panel 20 %), so read CPU on the unit; do not estimate it. ') +
             'output_left/right are momentary peaks at read time. ' +
             'Decoded from the same sub=0x2E frame as live_grid (no extra round-trip). Evidence: the ' +
             'output meters are FM9-behaviorally-confirmed (they vary across reads); FM3 cpu_percent is ' +
@@ -1375,22 +1452,27 @@ export function makeReader(opts: {
       // cached too, so a batch over several DISTINCT dead blocks does not pay a
       // full timeout per query (only once per distinct effectId).
       const cache = new Map<number, { bulk?: Gen3BlockBulkRead; err?: string }>();
+      // One status read per batch, only if a query needs it.
+      const status = once(() => readStatus(ctx, codec, getResponseTimeoutMs));
       for (let i = 0; i < queries.length; i++) {
         const q = queries[i];
         try {
           const { effectId } = resolveBlockOrThrow(q.block, deviceLabel, q.instance);
           const { param } = resolveParamOrThrow(q.block, q.name, deviceLabel);
-          let entry = cache.get(effectId);
-          if (entry === undefined) {
-            try {
-              entry = { bulk: await collectBlockBulkRead(ctx, codec, effectId, deviceLabel, getResponseTimeoutMs) };
-            } catch (pollErr) {
-              entry = { err: pollErr instanceof Error ? pollErr.message : String(pollErr) };
+          const bulk = async (): Promise<Gen3BlockBulkRead> => {
+            let entry = cache.get(effectId);
+            if (entry === undefined) {
+              try {
+                entry = { bulk: await collectBlockBulkRead(ctx, codec, effectId, deviceLabel, getResponseTimeoutMs) };
+              } catch (pollErr) {
+                entry = { err: pollErr instanceof Error ? pollErr.message : String(pollErr) };
+              }
+              cache.set(effectId, entry);
             }
-            cache.set(effectId, entry);
-          }
-          if (entry.err !== undefined) throw new DispatchError('no_ack', deviceLabel, entry.err);
-          reads.push(projectParam(q.block, q.name, param, entry.bulk!, q.channel));
+            if (entry.err !== undefined) throw new DispatchError('no_ack', deviceLabel, entry.err);
+            return entry.bulk!;
+          };
+          reads.push(await readSceneAware(q.block, q.name, param, effectId, q.channel, bulk, status));
         } catch (err) {
           failed.push(i);
           errors[i] = err instanceof Error ? err.message : String(err);

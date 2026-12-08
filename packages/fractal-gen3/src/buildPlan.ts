@@ -74,6 +74,13 @@ export interface SceneBlockState {
   /** Wire channel index (0 = A). */
   channel: number;
   bypassed: boolean;
+  /**
+   * Input / Output blocks: only the bypass is planned (always engaged), the
+   * channel is left as the unit holds it. They are on every scene so a scene
+   * cannot come up with its Input or Output bypassed, which silences it
+   * (FM9 fw 12, issue #23: scenes 5 to 8 of a fresh build did).
+   */
+  bypassOnly?: true;
 }
 
 export interface PlannedScene {
@@ -400,13 +407,19 @@ export function planGen3Build(spec: PresetSpec, ctx: PlanContext): { plan?: Buil
       return { effectId: c.effectId, id: c.id!, channel, bypassed };
     });
   const scene1 = stateFrom(authored.get(1)?.s, (c) => ({ channel: 0, bypassed: spec.slots[c.slotIndex!]?.bypassed === true }));
+  const ioCells = cells.filter((c) => c.kind === 'input' || c.kind === 'output');
+  const ioState = (): SceneBlockState[] =>
+    ioCells.map((c) => ({ effectId: c.effectId, id: c.id ?? (c.kind === 'input' ? 'input' : 'output'), channel: 0, bypassed: false, bypassOnly: true as const }));
   const scenes: PlannedScene[] = [];
   for (let n = 1; n <= ctx.sceneCount; n++) {
     const a = authored.get(n);
     const blocks = n === 1 ? scene1 : stateFrom(a?.s, (c) => scene1.find((x) => x.effectId === c.effectId)!);
-    scenes.push({ scene: n, ...(a?.s.name !== undefined ? { name: a.s.name } : {}), authored: a !== undefined, blocks });
+    scenes.push({ scene: n, ...(a?.s.name !== undefined ? { name: a.s.name } : {}), authored: a !== undefined, blocks: [...blocks, ...ioState()] });
   }
-  const scenesNeedWriting = scenes.some((s) => s.blocks.some((b) => b.channel !== 0 || b.bypassed));
+  // Every scene is walked when the build places an Input or Output: a fresh
+  // insert can leave them bypassed on scenes the build never selects, and
+  // reading only the active scene cannot see that (issue #23).
+  const scenesNeedWriting = ioCells.length > 0 || scenes.some((s) => s.blocks.some((b) => b.channel !== 0 || b.bypassed));
   return { plan: { mode, cells, cables, scenes, scenesNeedWriting, chainRow, notes, byId }, errors };
 }
 
