@@ -40,8 +40,8 @@ import { instanceLimitFor } from './instanceLimits.js';
 export const INPUT_1_EFFECT_ID = 37;
 export const OUTPUT_1_EFFECT_ID = 42;
 export const SHUNT_EFFECT_ID_BASE = 1024;
-const INPUT_IDS = new Set([37, 38, 39, 40, 41]);
-const OUTPUT_IDS = new Set([42, 43, 44, 45]);
+export const INPUT_IDS: ReadonlySet<number> = new Set([37, 38, 39, 40, 41]);
+export const OUTPUT_IDS: ReadonlySet<number> = new Set([42, 43, 44, 45]);
 
 export type PlannedCellKind = 'block' | 'input' | 'output' | 'shunt';
 

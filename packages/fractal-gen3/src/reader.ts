@@ -81,6 +81,7 @@ const FM3_MODEL_BYTE = 0x11;
 const FM3_NAMED_CAB_BANKS: ReadonlySet<string> = new Set(['FACTORY 1', 'FACTORY 2', 'LEGACY']);
 import { parsePresetDump, extractPresetName } from './presetDump.js';
 import { readStatus } from './liveGrid.js';
+import { INPUT_IDS, OUTPUT_IDS } from './buildPlan.js';
 import { collectPresetDumpFrames } from './presetDumpRead.js';
 import { decodeGen3PresetDump, effectName, Gen3EmptyPresetError } from './presetBody.js';
 import type { Gen3DecodedPreset } from './presetBody.js';
@@ -1084,8 +1085,10 @@ export function makeReader(opts: {
           // FM9 fw 12 (issue #23): the CPU decode matched the panel on a
           // populated preset (35 % = 35 %) but read 58 % on an EMPTY preset
           // whose panel showed 14.5 %. The linear formula cannot go below
-          // 32 %, so on an empty grid it is known wrong: omit it there.
-          if (codec.modelByte === FM9_MODEL_BYTE && liveMeters?.cpu_percent !== undefined && placedEffectIds.size === 0) {
+          // 32 %, so with no processing block placed (nothing, or only
+          // Input / Output) it is not trustworthy: omit it there.
+          const processing = [...placedEffectIds].filter((id) => !INPUT_IDS.has(id) && !OUTPUT_IDS.has(id));
+          if (codec.modelByte === FM9_MODEL_BYTE && liveMeters?.cpu_percent !== undefined && processing.length === 0) {
             const { cpu_percent: _wrong, ...rest } = liveMeters;
             liveMeters = rest;
             cpuOmittedEmpty = true;
@@ -1217,8 +1220,8 @@ export function makeReader(opts: {
             ? `gen-3 live_meters: cpu_percent (${liveMeters.cpu_percent}%) is the active preset's steady ` +
               'DSP cost (the headroom answer); '
             : cpuOmittedEmpty
-              ? 'gen-3 live_meters: NO cpu_percent for an empty preset: on the FM9 the CPU decode reads high ' +
-                'when no block is placed (58 % against a front-panel 14.5 %), so read CPU on the unit. '
+              ? 'gen-3 live_meters: NO cpu_percent for an empty preset (no block placed besides Input / Output): ' +
+                'on the FM9 the CPU decode read 58 % against a front-panel 14.5 % there, so read CPU on the unit. '
               : 'gen-3 live_meters: NO cpu_percent on this device. The CPU decode is hardware-falsified on the ' +
                 'Axe-Fx III (it read 72 % against a front-panel 20 %), so read CPU on the unit; do not estimate it. ') +
             'output_left/right are momentary peaks at read time. ' +

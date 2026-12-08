@@ -1547,6 +1547,23 @@ async function liveGridChecks(): Promise<void> {
     check('FM9 get_preset fallback still polls placed blocks', snap.slots.length > 0, `slots=${snap.slots.length}`);
   }
 
+  // (b2) FM9 cpu_percent on an EMPTY grid is omitted with a warning (issue #23:
+  //      58 % read against a panel 14.5 %); a populated grid keeps it.
+  {
+    const meterSnap = async (placed: number[]) => {
+      const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte: 0x12, placedEffectIds: placed }), ackLatencyMs: 1 });
+      const ctx = { conn, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+      return FM9_DESCRIPTOR.reader!.getPreset!(ctx);
+    };
+    const full = await meterSnap([58, 66, 70]);
+    const empty = await meterSnap([]);
+    const fullMeters = (full as { live_meters?: { cpu_percent?: number } }).live_meters;
+    const emptyMeters = (empty as { live_meters?: { cpu_percent?: number } }).live_meters;
+    check('FM9 get_preset populated grid: cpu_percent reported', typeof fullMeters?.cpu_percent === 'number', JSON.stringify(fullMeters));
+    check('FM9 get_preset empty grid: live_meters still returned, cpu_percent omitted', emptyMeters !== undefined && emptyMeters.cpu_percent === undefined, JSON.stringify(emptyMeters));
+    check('FM9 get_preset empty grid: a warning says why the CPU is missing', (empty.read_warnings ?? []).some((w) => /empty preset/.test(w) && /14\.5/.test(w)), JSON.stringify(empty.read_warnings));
+  }
+
   // (c) amp type-knob applicability (adopted from ai-tone-assistant).
   {
     const fct = FM9_DESCRIPTOR.findCompatibleTypes;
