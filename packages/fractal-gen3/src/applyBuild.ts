@@ -29,7 +29,9 @@
  *     judges it; a shunt answered 2 retries with the next index.
  *     Channel-nested params select each channel on the ACTIVE scene, so the
  *     planned channel is restored afterwards and the scene re-checked.
- *  6. Scenes: walk every scene when any scene differs from a fresh insert
+ *  6. Scenes: walk every scene when the build places an Input or Output
+ *     (they must be engaged on every scene; a fresh insert left them bypassed
+ *     on FM9 scenes 5-8, issue #23), any scene differs from a fresh insert
  *     (channel A, engaged), scenes are authored, or the active scene's status
  *     read differs from the plan.
  *  7. Landing scene, preset name (spec.name, else the loaded preset's name;
@@ -439,7 +441,7 @@ async function realizeTargetLive(
     const want = plan.scenes[active - 1]?.blocks ?? [];
     const differs = status === undefined || want.some((b) => {
       const l = status.find((e) => e.effectId === b.effectId);
-      return l !== undefined && (l.channel !== b.channel || l.bypassed !== b.bypassed);
+      return l !== undefined && ((!b.bypassOnly && l.channel !== b.channel) || l.bypassed !== b.bypassed);
     });
     if (differs) {
       walkScenes = true;
@@ -485,7 +487,7 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
     for (const b of sc.blocks) {
       const live = status.find((e) => e.effectId === b.effectId);
       if (!live) continue; // reported by the verify step (block not placed)
-      if (live.channel !== b.channel) {
+      if (!b.bypassOnly && live.channel !== b.channel) {
         const rej = await watch(codec.buildSetChannel(b.effectId, b.channel as 0 | 1 | 2 | 3), SCENE_WRITE_WINDOW_MS);
         wrote++;
         if (rej && !isAmbiguousCode(rej)) push({ op: 'set_channel', target: `scene ${sc.scene} ${b.id}`, acked: false, warning: `${deviceLabel} rejected the channel select: ${deps.formatErrorCode(rej)}` });
@@ -500,13 +502,13 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
     if (wrote > 0) { st.frames++; markDirty(connectionLabel); }
     const wrong = sc.blocks.filter((b) => {
       const l = check?.find((e) => e.effectId === b.effectId);
-      return l !== undefined && (l.channel !== b.channel || l.bypassed !== b.bypassed);
+      return l !== undefined && ((!b.bypassOnly && l.channel !== b.channel) || l.bypassed !== b.bypassed);
     });
     push(check === undefined
       ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, unconfirmed: true, warning: `scene ${sc.scene}: written but the re-read did not answer` }
       : wrong.length > 0
-        ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: `scene ${sc.scene}: ${wrong.map((b) => `${b.id} should be ${chName(b.channel)}/${b.bypassed ? 'bypassed' : 'engaged'}`).join(', ')}, the unit holds otherwise` }
-        : { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: true, display_value: sc.blocks.map((b) => `${b.id}:${chName(b.channel)}${b.bypassed ? '/byp' : ''}`).join(' ') });
+        ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: `scene ${sc.scene}: ${wrong.map((b) => `${b.id} should be ${b.bypassOnly ? '' : `${chName(b.channel)}/`}${b.bypassed ? 'bypassed' : 'engaged'}`).join(', ')}, the unit holds otherwise` }
+        : { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: true, display_value: sc.blocks.filter((b) => !b.bypassOnly).map((b) => `${b.id}:${chName(b.channel)}${b.bypassed ? '/byp' : ''}`).join(' ') });
     if (sc.name !== undefined && !overBudget()) {
       const r = await writer.rename!(ctx, `scene:${sc.scene}`, sc.name);
       st.frames++;

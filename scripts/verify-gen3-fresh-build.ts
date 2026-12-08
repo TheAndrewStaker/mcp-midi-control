@@ -58,7 +58,12 @@ console.log('1. planner: routing inference');
   check('gaps c5, c7, c8 filled with shunts', shunts.map((s) => s.col).sort((a, b) => a - b).join() === '5,7,8', shunts.map((s) => s.col).join());
   check('shunt ids are 1024 + 0, 1, 2 (unique, lowest first)', shunts.map((s) => s.effectId - SHUNT_EFFECT_ID_BASE).sort().join() === '0,1,2');
   check('one cable per adjacent pair, c1 -> c10 (9 cables)', plan!.cables.length === 9 && plan!.cables.every((c) => c.from.row === 3 && c.to.row === 3 && c.to.col === c.from.col + 1));
-  check('no scene writing needed (all A / engaged)', plan!.scenesNeedWriting === false && plan!.scenes.length === 8);
+  // Input 1 / Output 1 are on every scene (bypass only), so every scene is
+  // walked: a fresh insert can leave them bypassed on scenes the build never
+  // selects (FM9 fw 12, issue #23: scenes 5-8 came up silent).
+  check('Input 1 / Output 1 planned engaged on every scene, bypass only', plan!.scenes.length === 8 && plan!.scenes.every((sc) => [EID.input, EID.output].every((id) => sc.blocks.some((b) => b.effectId === id && b.bypassOnly === true && b.bypassed === false))));
+  check('every scene is walked because Input / Output are placed', plan!.scenesNeedWriting === true);
+  check('content blocks stay channel A / engaged', plan!.scenes.every((sc) => sc.blocks.filter((b) => !b.bypassOnly).every((b) => b.channel === 0 && !b.bypassed)));
 }
 {
   const r = planGen3Build({ slots: [{ slot: { row: 2, col: 1 }, block_type: 'amp' }] }, P9);
@@ -201,7 +206,7 @@ console.log('6. executor: name restored when the spec gives none');
   const r = await fm9.writer.applyPreset!(sim.ctx, { slots: [{ slot: { row: 3, col: 2 }, block_type: 'amp' }] });
   check('ok', r.ok, r.warning);
   check('the template\'s "<EMPTY>" is replaced by the old name', sim.state.name === 'Keep Me', sim.state.name);
-  check('no scene WRITES for a default build (one active-scene read + one status read only)', !sim.sent.some((s) => (s.bytes[5] === 0x0c && s.bytes[6] !== 0x7f) || s.bytes[5] === 0x0a) && sim.sent.filter((s) => s.bytes[5] === 0x13).length === 1);
+  check('default build walks the scenes but writes no bypass or channel (the unit already holds the plan)', !sim.sent.some((s) => s.bytes[5] === 0x0a || s.bytes[5] === 0x0b) && sim.sent.filter((s) => s.bytes[5] === 0x0c && s.bytes[6] !== 0x7f).length >= 8);
 }
 
 console.log('7. executor: verification mismatch -> not ok');
@@ -307,7 +312,7 @@ console.log('12. review fixes: read-back, channel restore, ambiguous acks, names
   // M5: a unit whose fresh insert is bypassed: the scene check catches it and walks.
   const sim5 = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14, faults: { freshBypassed: new Set([EID.amp]) } });
   const r5 = await fm9.writer.applyPreset!(sim5.ctx, { slots: [{ slot: { row: 3, col: 2 }, block_type: 'amp' }] });
-  check('default build: a fresh insert that is not engaged triggers the scene walk', r5.ok && /every scene is written/.test(r5.warning ?? '') && [0, 4, 7].every((i) => sim5.scenes[i].get(EID.amp)?.bypassed === false), r5.warning);
+  check('default build: a fresh insert that is not engaged is engaged on every scene', r5.ok && /scenes: all 8 walked/.test(r5.warning ?? '') && [0, 4, 7].every((i) => sim5.scenes[i].get(EID.amp)?.bypassed === false), r5.warning);
 
   // M6: the overwrite refusal runs as a read-only preflight (dispatcher calls it before its dirty guard).
   const sim6 = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14, presetNumber: 3, stored: { 40: 'Theirs' } });

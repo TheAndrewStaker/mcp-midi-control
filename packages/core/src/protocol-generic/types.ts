@@ -936,6 +936,14 @@ export interface ReadResult {
    * not display-first, and every consumer of them only wanted this label.
    */
   device_label?: string;
+  /**
+   * The channel the value was read from, when the reader chose it (the call
+   * omitted `channel` and the value differs across channels, so the block's
+   * active channel on the active scene was read).
+   */
+  channel?: string;
+  /** Where the value came from, when it is not the plain param read. */
+  note?: string;
 }
 
 export interface BatchReadResult {

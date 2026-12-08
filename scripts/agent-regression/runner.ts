@@ -318,6 +318,12 @@ async function runCaseOnce(opts: RunOnceOptions): Promise<CaseResult> {
     '--mcp-config', MCP_CONFIG_PATH,
     '--model', model,
     '--permission-mode', 'bypassPermissions',
+    // Explicit allow rule for the sweep's own server. A plain terminal honours
+    // bypassPermissions; a run started from inside Claude (Remote Control,
+    // Desktop) is held to auto mode, which drops the bypass but honours an
+    // allow rule, so without this every MCP call waits for an approval nobody
+    // can give. `mcp__<server>` matches every tool of that server.
+    '--allowedTools', 'mcp__mcp-midi-control',
     // Suppress the "read STATE.md first" reflex inherited from the
     // project CLAUDE.md. CLAUDE.md is written for engineer-driven
     // sessions; agent-regression spawns claude -p with no Read/Bash
