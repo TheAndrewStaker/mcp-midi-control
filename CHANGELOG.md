@@ -8,6 +8,29 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Each released version has one entry here and one corresponding commit. Fixes
 ship as patch releases.
 
+## [0.10.1] - 2026-12-08
+
+**Gen-3 fixes (FM9, Axe-Fx III, FM3), from the FM9 firmware 12 SESSION-1
+re-run in issue #23.** Untested on hardware.
+
+- **`apply_preset` no longer leaves scenes silent.** Input 1 and Output 1
+  are now held engaged on every scene, and a build that places them checks
+  every scene. On the FM9, scenes 5 to 8 of a fresh build came up with both
+  bypassed. A default build takes about a second longer.
+- **`get_param` / `get_params` `<block>.bypass` read the active scene's
+  bypass**, from the same status read `set_bypass` verifies against. The FM9
+  reported a Drive as engaged on a scene where it was bypassed.
+- **A read with no channel uses the block's active channel** when the value
+  differs across channels, and says which (`channel`, `note`), instead of
+  refusing. The tool already promised this.
+- **FM9 `get_preset` leaves out `cpu_percent` when no block is placed**
+  (nothing, or only Input / Output), with a warning. It read 58 % against a
+  panel 14.5 % on an empty preset; populated presets matched the panel.
+
+**`agent-sweep` runs from inside a Claude session.** Its child `claude` now
+allows the sweep's own MCP server explicitly, so a run started from Claude
+Desktop or Remote Control no longer has every tool call refused.
+
 ## [0.10.0] - 2026-11-27
 
 **New tool: `set_channel`.** Switches a placed block to another channel on the
