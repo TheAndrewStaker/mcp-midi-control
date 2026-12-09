@@ -42,6 +42,8 @@ export interface SimFaults {
   freshBypassed?: Set<number>;
   /** Ignore SET_BYPASS on this effect id. */
   ignoreBypassOf?: number;
+  /** Leave these effect ids out of the fn=0x13 status dump (placed, but unlisted). */
+  statusOmits?: Set<number>;
 }
 
 interface Cell { id: number; mask: number }
@@ -181,7 +183,7 @@ export function createGen3Sim(opts: {
       return;
     }
     if (fn === 0x13) {
-      const entries = [...grid.values()].filter((c) => c.id > 0 && c.id < 1024).map((c) => ({ effectId: c.id, ...(scenes[state.activeScene].get(c.id) ?? { channel: 0, bypassed: false }) }));
+      const entries = [...grid.values()].filter((c) => c.id > 0 && c.id < 1024 && faults.statusOmits?.has(c.id) !== true).map((c) => ({ effectId: c.id, ...(scenes[state.activeScene].get(c.id) ?? { channel: 0, bypassed: false }) }));
       emit(buildGen3StatusDumpFrame(model, entries));
       return;
     }
