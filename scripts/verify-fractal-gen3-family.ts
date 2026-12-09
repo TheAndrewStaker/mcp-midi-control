@@ -1547,15 +1547,20 @@ async function liveGridChecks(): Promise<void> {
     check('FM9 get_preset fallback still polls placed blocks', snap.slots.length > 0, `slots=${snap.slots.length}`);
   }
 
-  // (b2) FM9 cpu_percent is withheld (issue #23: 58 % / 58.5 % read against a
-  //      panel 14.5 % / 14.7 % at light load); output meters stay; a warning says why.
-  {
-    const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte: 0x12, placedEffectIds: [58, 66, 70] }), ackLatencyMs: 1 });
-    const ctx = { conn, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
-    const snap = await FM9_DESCRIPTOR.reader!.getPreset!(ctx);
+  // (b2) cpu_percent is withheld on EVERY gen-3 model (III falsified; FM9
+  //      58 % / 58.5 % against a panel 14.5 % / 14.7 % in issue #23; FM3 not
+  //      re-checkable by the maintainer). Output meters stay; a warning says why.
+  for (const [label, desc, modelByte] of [
+    ['Axe-Fx III', AXEFX3_DESCRIPTOR, 0x10],
+    ['FM3', FM3_DESCRIPTOR, 0x11],
+    ['FM9', FM9_DESCRIPTOR, 0x12],
+  ] as const) {
+    const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte, placedEffectIds: [58, 66, 70] }), ackLatencyMs: 1 });
+    const ctx = { conn, descriptor: desc } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+    const snap = await desc.reader!.getPreset!(ctx);
     const meters = (snap as { live_meters?: { cpu_percent?: number; output_left?: number } }).live_meters;
-    check('FM9 get_preset: live_meters returned without cpu_percent', meters !== undefined && meters.cpu_percent === undefined && typeof meters.output_left === 'number', JSON.stringify(meters));
-    check('FM9 get_preset: a warning says why the CPU is missing', (snap.read_warnings ?? []).some((w) => /NO cpu_percent on the FM9/.test(w)), JSON.stringify(snap.read_warnings));
+    check(`${label} get_preset: live_meters returned without cpu_percent`, meters !== undefined && meters.cpu_percent === undefined && typeof meters.output_left === 'number', JSON.stringify(meters));
+    check(`${label} get_preset: a warning says why the CPU is missing`, (snap.read_warnings ?? []).some((w) => /NO cpu_percent/.test(w)), JSON.stringify(snap.read_warnings));
   }
 
   // (c) amp type-knob applicability (adopted from ai-tone-assistant).

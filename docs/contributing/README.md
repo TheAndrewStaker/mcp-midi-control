@@ -45,7 +45,7 @@ id, so a device that exists in the server always has a page here.
 | Fractal Axe-Fx III | [`axe-fx-iii`](devices/axe-fx-iii.md) | `community-beta` | Re-run the write-verify probe on 0.10.0 (`set_block` placement) | SESSION |
 | Novation Circuit Tracks | [`circuit-tracks`](devices/circuit-tracks.md) | `verified` | Confirm a synth parameter write by ear | SESSION |
 | Fractal FM3 | [`fm3`](devices/fm3.md) | `community-beta` | Your FM3-Edit definition cache | DONATE |
-| Fractal FM9 | [`fm9`](devices/fm9.md) | `community-beta` | Build a preset through the tools on 0.10.0 | SESSION |
+| Fractal FM9 | [`fm9`](devices/fm9.md) | `community-beta` | Run the write-verify probe on a preset that has a reverb block | SESSION |
 | ASM Hydrasynth | [`hydrasynth`](devices/hydrasynth.md) | `verified` | Tell us if you have a Deluxe or a Keyboard | REPORT |
 | Arturia MicroFreak | [`microfreak`](devices/microfreak.md) | `verified` | Run the Arturia discovery probe, which validates the method that unblocks its siblings | PROBE |
 | Arturia MiniFreak | [`minifreak`](devices/minifreak.md) | `generic-only` | **Recover the Arturia device-code byte.** One read-only minute, one byte, and the entire SysEx surface unblocks | PROBE |
@@ -55,6 +55,12 @@ id, so a device that exists in the server always has a page here.
 | Roland SPD-SX | [`spd-sx`](devices/spd-sx.md) | `verified` | Confirm kit recall and pad triggering over MIDI | SESSION |
 | Boss VE-500 | [`ve-500`](devices/ve-500.md) | `verified` | Confirm factory preset recall | SESSION |
 | Fractal VP4 | [`vp4`](devices/vp4.md) | `community-beta` | The scene-query probe. One read-only frame, possibly a whole capability | PROBE |
+
+The maintainer owns the AM4 and the Axe-Fx II among the Fractal units (plus the
+Hydrasynth, MicroFreak, Circuit Tracks, MPC One G2, RC-505mk2, SPD-SX and
+VE-500); each page's `owned_by_maintainer` field says so. Every gen-3 unit
+(Axe-Fx III, FM3, FM9, VP4), the AX8 and the gen-1 Axe-Fx are tested only by
+owners in the community, so hardware checks on them depend on you.
 
 The support tier column is checked against each device's descriptor in
 preflight, so it cannot drift. See `scripts/verify-contribution-guides.ts`.

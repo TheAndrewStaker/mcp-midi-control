@@ -1035,7 +1035,6 @@ export function makeReader(opts: {
       let liveGrid: Gen3GridCellView[] | undefined;
       let placedEffectIds: Set<number> | undefined;
       let liveMeters: Gen3LiveMeters | undefined;
-      let cpuWithheldFm9 = false;
       let activeScene: number | undefined;
       let vp4Structure: Vp4StructureBlob | undefined;
 
@@ -1081,16 +1080,16 @@ export function makeReader(opts: {
           } catch {
             // meters absent; not worth a warning (the grid read still succeeded).
           }
-          // FM9 fw 12: the CPU decode (FM3-sourced, 32 + raw/2) matched the
-          // panel once (35 % = 35 %) and missed twice, at light load: 58 %
-          // against 14.5 % on an empty preset (issue #23) and 58.5 % against
-          // 14.7 % with one MIDI block (issue #23, 0.10.1 re-run). Two of
-          // three readings contradict it, so the FM9 reports no CPU figure,
-          // as the Axe-Fx III does, until it is calibrated.
-          if (codec.modelByte === FM9_MODEL_BYTE && liveMeters?.cpu_percent !== undefined) {
-            const { cpu_percent: _wrong, ...rest } = liveMeters;
+          // CPU is withheld on EVERY gen-3 model (2026-12-09). The decode
+          // (one byte of this frame, 32 + raw/2, FM3-sourced) is falsified on
+          // the III (72 % vs a panel 20 %), contradicted on the FM9 at light
+          // load (58 % vs 14.5 %, 58.5 % vs 14.7 %; issue #23), and on the FM3
+          // rests on one owner's fitted calibration the maintainer cannot
+          // re-check. A wrong headroom figure is worse than none. The codec
+          // still decodes it; the server does not report it.
+          if (liveMeters?.cpu_percent !== undefined) {
+            const { cpu_percent: _withheld, ...rest } = liveMeters;
             liveMeters = rest;
-            cpuWithheldFm9 = true;
           }
           // The grid reply proves the device is answering, so a short scene query
           // won't pay a full timeout. (Skipped entirely when the grid read failed,
@@ -1215,18 +1214,12 @@ export function makeReader(opts: {
       }
       if (liveMeters !== undefined) {
         warnings.push(
-          (liveMeters.cpu_percent !== undefined
-            ? `gen-3 live_meters: cpu_percent (${liveMeters.cpu_percent}%) is the active preset's steady ` +
-              'DSP cost (the headroom answer); '
-            : cpuWithheldFm9
-              ? 'gen-3 live_meters: NO cpu_percent on the FM9. The CPU decode is uncalibrated there and reads ' +
-                'far high at light load (58.5 % against a panel 14.7 %), so read CPU on the unit; do not estimate it. '
-              : 'gen-3 live_meters: NO cpu_percent on this device. The CPU decode is hardware-falsified on the ' +
-                'Axe-Fx III (it read 72 % against a front-panel 20 %), so read CPU on the unit; do not estimate it. ') +
+          'gen-3 live_meters: NO cpu_percent. The CPU decode is not reliable on any gen-3 model (it read ' +
+            '58.5 % against a panel 14.7 % on an FM9 and 72 % against 20 % on an Axe-Fx III), so read CPU on ' +
+            'the unit; do not estimate it. ' +
             'output_left/right are momentary peaks at read time. ' +
             'Decoded from the same sub=0x2E frame as live_grid (no extra round-trip). Evidence: the ' +
-            'output meters are FM9-behaviorally-confirmed (they vary across reads); FM3 cpu_percent is ' +
-            'calibrated on hardware (fw 13, ±0.5 %). The device input meter is not ' +
+            'output meters are FM9-behaviorally-confirmed (they vary across reads). The device input meter is not ' +
             'surfaced (its offset is not portable across the gen-3 family).',
         );
       }

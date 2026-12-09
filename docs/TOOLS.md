@@ -33,7 +33,7 @@ No device state changes. `readOnlyHint: true`. Hosts group these as read tools.
 | `find_compatible_types` | Find Compatible Types | 613 ⚠ | Returns the subset of block.type values that expose EVERY knob you list (AND-semantics). |
 | `get_param` | Read Parameter | 761 ⚠ | Read one parameter from a device in display units (knob 0..10, dB, ms, %, enum name). |
 | `get_params` | Read Parameters | 434 | Batch-read parameters from a device. |
-| `get_preset` | Read Preset | 1457 ⚠️ over 1000 | Snapshot the active working buffer: every placed block with current params in a PresetSpec-shaped envelope. |
+| `get_preset` | Read Preset | 1441 ⚠️ over 1000 | Snapshot the active working buffer: every placed block with current params in a PresetSpec-shaped envelope. |
 | `import_songsterr` | Import Song | 1851 ⚠️ over 1000 | Fetch a part of a song from Songsterr, ready for apply_pattern. |
 | `list_backups` | List Backups | 731 ⚠ | List the backup files this server has saved, newest first, so a user can find one without knowing where we put them. |
 | `list_midi_ports` | List MIDI Ports | 686 ⚠ | List every MIDI input + output port the OS exposes. |
@@ -108,7 +108,7 @@ Tools with descriptions over 1000 chars. Migration to structured response fields
 | `apply_pattern` | 3050 chars |
 | `author_kit` | 2198 chars |
 | `import_songsterr` | 1851 chars |
-| `get_preset` | 1457 chars |
+| `get_preset` | 1441 chars |
 | `describe_rig` | 1296 chars |
 | `describe_device` | 1259 chars |
 | `apply_preset` | 1135 chars |
