@@ -314,6 +314,13 @@ console.log('12. review fixes: read-back, channel restore, ambiguous acks, names
   const r5 = await fm9.writer.applyPreset!(sim5.ctx, { slots: [{ slot: { row: 3, col: 2 }, block_type: 'amp' }] });
   check('default build: a fresh insert that is not engaged is engaged on every scene', r5.ok && /scenes: all 8 walked/.test(r5.warning ?? '') && [0, 4, 7].every((i) => sim5.scenes[i].get(EID.amp)?.bypassed === false), r5.warning);
 
+  // M5b: a status read that does not list Output 1 cannot confirm the scene is
+  //      audible, so the build must not report ok:true (silent-pass gap).
+  const sim5b = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14, faults: { statusOmits: new Set([EID.output]), freshBypassed: new Set([EID.output]) } });
+  const r5b = await fm9.writer.applyPreset!(sim5b.ctx, { slots: [{ slot: { row: 3, col: 2 }, block_type: 'amp' }] });
+  check('an Output 1 missing from the status read makes the build NOT ok, naming it', r5b.ok === false && /output.* not in the unit's status read/i.test(JSON.stringify(r5b)), r5b.warning ?? r5b.failed_step?.error);
+  check('...and the engage is still sent to it on every scene', [0, 4, 7].every((i) => sim5b.scenes[i].get(EID.output)?.bypassed === false));
+
   // M6: the overwrite refusal runs as a read-only preflight (dispatcher calls it before its dirty guard).
   const sim6 = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14, presetNumber: 3, stored: { 40: 'Theirs' } });
   const pre = await fm9.writer.preflightApplyTarget!(sim6.ctx, 40, { save: true });

@@ -491,7 +491,16 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
     let wrote = 0;
     for (const b of sc.blocks) {
       const live = status.find((e) => e.effectId === b.effectId);
-      if (!live) continue; // reported by the verify step (block not placed)
+      if (!live) {
+        // Not in the status read. Placement is judged by the verify step, but
+        // the scene's engaged state would go unchecked, so an Input/Output
+        // left bypassed could leave the scene silent under ok:true. Send the
+        // planned bypass anyway; the re-read below must then list it.
+        const rej = await watch(codec.buildSetBypass(b.effectId, b.bypassed), SCENE_WRITE_WINDOW_MS);
+        wrote++;
+        if (rej && !isAmbiguousCode(rej)) push({ op: 'set_bypass', target: `scene ${sc.scene} ${b.id}`, acked: false, warning: `${deviceLabel} rejected the bypass: ${deps.formatErrorCode(rej)}` });
+        continue;
+      }
       if (!b.bypassOnly && live.channel !== b.channel) {
         const rej = await watch(codec.buildSetChannel(b.effectId, b.channel as 0 | 1 | 2 | 3), SCENE_WRITE_WINDOW_MS);
         wrote++;
@@ -509,10 +518,14 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
       const l = check?.find((e) => e.effectId === b.effectId);
       return l !== undefined && ((!b.bypassOnly && l.channel !== b.channel) || l.bypassed !== b.bypassed);
     });
+    const unseen = check === undefined ? [] : sc.blocks.filter((b) => !check.some((e) => e.effectId === b.effectId));
     push(check === undefined
       ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, unconfirmed: true, warning: `scene ${sc.scene}: written but the re-read did not answer` }
-      : wrong.length > 0
-        ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: `scene ${sc.scene}: ${wrong.map((b) => `${b.id} should be ${b.bypassOnly ? '' : `${chName(b.channel)}/`}${b.bypassed ? 'bypassed' : 'engaged'}`).join(', ')}, the unit holds otherwise` }
+      : wrong.length > 0 || unseen.length > 0
+        ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: [
+            ...(wrong.length > 0 ? [`scene ${sc.scene}: ${wrong.map((b) => `${b.id} should be ${b.bypassOnly ? '' : `${chName(b.channel)}/`}${b.bypassed ? 'bypassed' : 'engaged'}`).join(', ')}, the unit holds otherwise`] : []),
+            ...(unseen.length > 0 ? [`scene ${sc.scene}: ${unseen.map((b) => b.id).join(', ')} not in the unit's status read, so ${unseen.length === 1 ? 'its' : 'their'} engaged state is unconfirmed (the bypass was sent); check the scene is not silent`] : []),
+          ].join('; ') }
         : { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: true, display_value: sc.blocks.filter((b) => !b.bypassOnly).map((b) => `${b.id}:${chName(b.channel)}${b.bypassed ? '/byp' : ''}`).join(' ') });
     if (sc.name !== undefined && !overBudget()) {
       const r = await writer.rename!(ctx, `scene:${sc.scene}`, sc.name);
