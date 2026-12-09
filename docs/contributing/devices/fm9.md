@@ -29,10 +29,10 @@ could test here is already done. The remaining asks are narrow and specific.
 | Grid cables (`apply_preset` routing) | confirmed law, tool path untested | The 6-row cable formula was wrong (cables had no effect). The corrected formula was confirmed on firmware 12.0 for same-row connect, disconnect and a cross-row cable (issue #23), and 0.9.0 uses it |
 | `set_block` / `set_bypass` on the 15 multi-word blocks | **hardware-unverified, newly reachable** | These never resolved before 2026-08-03: the write path matched display names and group codes against the descriptor SLUG, so `graphic_eq`, `parametric_eq`, `gate_expander`, `volume_pan`, `pan_tremolo`, `multitap_delay`, `megatap_delay`, `ten_tap_delay`, `plex_delay`, `ring_modulator`, `multiband_compressor`, `tone_match`, `ir_capture`, `ir_player` and `real_time_analyzer` returned "unknown block" for a block the device really has. The resolver now matches the read path. **The effect IDs come from the v1.4 spec table and the frame is the same wire-confirmed insert, but no one has placed one of THESE blocks on hardware.** Treat as untested |
 | `switch_scene`, `switch_preset`, `set_bypass` | confirmed | The firmware 11.0 probe run (scenes), and an owner session on firmware 12.0, Windows 11 (all three, issue #23) |
-| `apply_preset` fresh build | hardware-unverified | New in 0.10.0. It clears the edit buffer by loading an empty template (every frame acked, FM9 evidence; read back and compared), or, failing that, clears cell by cell with 40 ms pacing (third-party reports: the axefx-sysex-maps TOPOLOGY notes and ToneCommand #250) and re-reads to confirm the buffer is empty. Without `routing[]` it lays one row from column 2 and adds Input 1, Output 1, shunts (id 1024 + n) and cables, then writes every scene (unlisted scenes copy scene 1), restores the old name when none is given, and reads the grid and each scene back (the live grid read, else the edit-buffer dump). A mismatch, or no read-back at all, returns `ok:false` and nothing is saved. Channel-nested params put the block back on its planned channel; a 0x64 code 0 or 2 on an insert is left to the read-back, and a shunt answered 2 retries with the next index. Duplicate blocks and instances past the FM9 limit are refused before any write. Built and simulator-tested; not yet run on a FM9 |
-| `set_channel` | hardware-unverified | New in 0.10.0: the gen-3 fn=0x0B channel select, confirmed on the FM3, followed by a fresh status read that reports whether the channel moved |
+| `apply_preset` fresh build | confirmed | An owner session on firmware 12.0, Windows 11, on 0.10.1 (issue #23): built over a preset that already held blocks, the old blocks were cleared, Input 1, the five blocks and Output 1 landed in the columns asked and cabled, scenes 1 to 3 held the bypass and channels asked, scenes 4 to 8 matched scene 1 with audio passing, and the name survived `save_preset`. Since 0.10.2 a build writes each block's type, model and mode before its knobs (and a delay's ratio before its feedback), reads every written param back and returns `ok:false` naming any that did not hold, unmutes the second Dyna-Cab slot when the spec configures it, and lets `routing[]` name placed shunts (issue #40). Those 0.10.2 changes are simulator-tested, not yet re-run on a FM9 |
+| `set_channel` | confirmed | The same firmware 12.0 session: reverb to channel C was acknowledged, the status read reported it, and the panel showed channel C. A `get_param` with no channel reads the block's active channel on the active scene |
 | Knob tapers from the editor typecode | hardware-unverified | Since 0.10.0 a row with typecode `0x52` is a 0..10 knob whatever window it states, and a `0x4X` row is log10 over its window (about 200 params per device moved off linear, PEQ frequencies among them). Decoded on an FM3, firmware 12, in community PR #24; the cache grammar and typecodes are shared, so it applies here too |
-| Read precision from the editor typecode | hardware-unverified | Since 0.10.0 a read prints the decimals the panel shows instead of always two: delay times as whole ms, most mixes to 0.1, input trim to 0.001 (618 params changed). The low digit of each row's typecode sets it; on the Axe-Fx II's own cache it matches the panel's decimals on 398 of 413 params. Ask: read one mix and `reverb.reverbdelay` with `get_param` and compare with the front panel |
+| Read precision from the editor typecode | confirmed | Since 0.10.0 a read prints the decimals the panel shows instead of always two. The firmware 12.0 session matched the panel on reverb mix, `reverb.reverbdelay`, delay time and delay mix |
 | Preset and scene rename | confirmed | The legacy rename frame is rejected on firmware 12.0. The `fn=0x01 sub=0x28` preset rename and `sub=0x2B` scene rename both showed on the panel and persisted through a save (issue #23); 0.9.0 uses them |
 | Reading a block's current type or model | hardware-unverified | Read as the bulk read's ordinal, labeled from the roster. The fn=0x01 sub=0x1F name query this used to rely on answers with the roster's first entry whatever the real type (two independent owners, firmware 11 and 12), so it is no longer used |
 | Enum names for every selector | hardware-unverified | Since 0.9.1 all 507 FM9 selectors its fw 12.0 editor cache defines are named from it. That corrected lists the family overlay had wrong: LFO types from ordinal 6 ("Log" sent EXP), `delay.model` from 22, `pitch.tempo`, `inputselect` |
@@ -41,8 +41,8 @@ could test here is already done. The remaining asks are narrow and specific.
 | Tempo divisions (`tempo` on delay and other blocks) | confirmed | The division is an ordinal into the 79-entry list the AM4 uses: 12 showed "1/8 Dot" on firmware 12.0 (issue #23). 0.9.0 ships that list; from 0.9.1 the agent sets `tempo` by name, and `pitch.tempo` (78 entries, no "None") is no longer one off |
 | `save_preset` | confirmed | Firmware 12.0: the save persisted the preset and scene names, checked by switching away and back (issue #23). Mind the Display Offset setting: a unit set to number presets from 1 shows location 495 as 496 |
 | `get_preset` live grid read | confirmed | Used as the read-back for every placement and cable in the firmware 12.0 session, and it matched the panel (issue #23). Its `route_flag` is a bitmask of source rows |
-| Block list in a stored `get_preset` | hardware-unverified | Under 0.8.0 this list showed blocks the preset does not hold (issue #23). Since 0.9.0 it names stored blocks from the grid; not yet re-checked on an FM9. The stored read's reverb `scene_bypass` disagreed with the panel in the same report and is not yet explained |
-| Live CPU and output meters inside `get_preset` | hardware-unverified | Decoded from the same grid frame, not yet front-panel confirmed |
+| Block list in a stored `get_preset` | confirmed | Since 0.9.0 it names stored blocks from the grid. The firmware 12.0 session on 0.10.0 and 0.10.1 matched the grid exactly; the 0.8.0 phantom blocks are gone |
+| Live output meters inside `get_preset` | hardware-unverified | Decoded from the same grid frame, not yet front-panel confirmed. **CPU is withheld on the FM9** since 0.10.2: the decode matched the panel on a full preset (35 %) but read 58 % against 14.5 % on an empty one and 58.5 % against 14.7 % with one block (issue #23), so it is wrong at light load and not reported |
 | Writes to a block that is not in the preset | warns, hardware-unverified | Since 0.9.1 `set_param` / `set_params` read the live grid once (cached 5 s) and attach a warning when the block is not placed, or is placed with no input cable. An Axe-Fx III acknowledges such a write and reads back the last value written (issue #35), so the ack alone cannot tell |
 | `export_preset` | hardware-unverified | Preset receive is confirmed on this device; the container is self-validating against the device's own CRC |
 | `import_preset` | not implemented (refuses) | The gen-3 writer has no byte-restore path yet; the unified verb returns a capability error rather than emitting an unverified push |
@@ -66,6 +66,9 @@ the two disagree.
   rename, cab IR selection, the tempo-division list, the live grid read, and
   select-then-insert placement plus the corrected cable formula (sent as raw
   frames from this repo's builders).
+- Firmware 12.0, Windows 11, 0.10.1 (issue #23): an `apply_preset` fresh build
+  through the tools (clear, placement, cables, 8 scenes, name), `set_channel`,
+  the stored `get_preset` block list, and read precision.
 
 **Please do not re-run these.** They are done, and the catalog-wide sweep in
 particular does not need repeating.
@@ -94,24 +97,7 @@ Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
 
 ## Asks, ranked
 
-### SESSION-1: Build a preset through the tools on 0.10.0
-**Tier: SESSION | ~5 minutes | writes to the working buffer | unlocks: the tool path for placement, cables and rename on firmware 12**
-
-The firmware 12.0 fixes in issue #23 were proven with raw frames. What is left is
-the same build driven through the tools. On an empty location, with FM9-Edit
-quit:
-
-> "Build a preset in row 3: Drive, Amp, Cab, Delay, Reverb, wired in order. Name
-> it Test Build and give it three scenes: clean (drive off), crunch (amp channel
-> B), lead (drive on, delay channel B)."
-
-Since 0.10.0 this is a fresh build: start from a preset that already has blocks
-on it, so the clear is tested too. Report whether the old blocks are gone,
-whether Input 1 is in column 1, the five blocks in columns 2 to 6 and Output 1 in
-column 7, whether the cables connect, whether scenes 1 to 3 show the bypass and
-channel asked and scenes 4 to 8 match scene 1, whether the name shows, and what
-`ok` and `chain_integrity` said. Then read it back with `get_preset`
-for that location and say whether the `blocks` list matches the grid.
+SESSION-1 (a fresh build through the tools) is closed: confirmed on firmware 12.0 in issue #23. Issue #40 found params that did not hold after a build; 0.10.2 fixes the write order and reads them back, and a re-run of that issue's spec is the natural check.
 
 ### SESSION-2: Run the write-verify probe on a preset that has a reverb block
 **Tier: SESSION | ~5 minutes | writes to the working buffer, self-restoring | unlocks: the multi-word block names, and the probe's own checks on firmware 12**
@@ -131,19 +117,13 @@ you had open, so store or abandon those first.
 
 Send back the JSON it writes, plus a note of anything the front panel did.
 
-### SESSION-3: Check the live CPU and output meters
-**Tier: SESSION | ~5 minutes | read-only in practice | unlocks: confidence in the meter decode**
+### SESSION-3: Check the live output meters
+**Tier: SESSION | ~5 minutes | read-only in practice | unlocks: confidence in the output meter decode**
 
-The meters inside `get_preset` are decoded and cross-validated against a
-capture, but no owner has compared them to the device's own display.
-
-> "How much CPU is my current preset using?"
-
-Compare the reported CPU percentage to the FM9's own CPU meter on its Home or
-Layout page. Then, while audio is playing, glance at whether the reported left
-and right output levels track the output meters.
-
-Report both comparisons. The device INPUT meter is deliberately not surfaced;
+While audio is playing, ask for the current preset with `get_preset` and glance
+at whether the reported left and right output levels track the FM9's output
+meters. CPU is no longer reported on the FM9 (see Support status), so there is
+nothing to compare there. The device INPUT meter is deliberately not surfaced;
 its offset is not portable across the gen-3 family, so do not expect one.
 
 ### PROBE-1: Run the read-back probe

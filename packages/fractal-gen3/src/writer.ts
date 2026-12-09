@@ -79,6 +79,8 @@ export function makeWriter(opts: {
   connectionLabel: string;
   betaWarning: string;
   getResponseTimeoutMs: number;
+  /** The reader's get_params: apply_preset reads its params back with it. */
+  readParams?: BuildDeps['readParams'];
 }): DeviceWriter {
   const { codec, catalog, shape, deviceLabel, connectionLabel, betaWarning, getResponseTimeoutMs } = opts;
   const { resolveBlockOrThrow, resolveParamOrThrow } = catalog;
@@ -1267,6 +1269,7 @@ export function makeWriter(opts: {
   const buildDeps: BuildDeps = {
     writer, codec, catalog, shape, deviceLabel, connectionLabel, betaWarning: BETA_WARNING, getResponseTimeoutMs,
     channelValues, sendAndWatchForError, queryPatchName, formatErrorCode, parseLocation,
+    readParams: opts.readParams,
   };
 
   return writer;

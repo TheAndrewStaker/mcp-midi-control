@@ -81,7 +81,6 @@ const FM3_MODEL_BYTE = 0x11;
 const FM3_NAMED_CAB_BANKS: ReadonlySet<string> = new Set(['FACTORY 1', 'FACTORY 2', 'LEGACY']);
 import { parsePresetDump, extractPresetName } from './presetDump.js';
 import { readStatus } from './liveGrid.js';
-import { INPUT_IDS, OUTPUT_IDS } from './buildPlan.js';
 import { collectPresetDumpFrames } from './presetDumpRead.js';
 import { decodeGen3PresetDump, effectName, Gen3EmptyPresetError } from './presetBody.js';
 import type { Gen3DecodedPreset } from './presetBody.js';
@@ -1036,7 +1035,7 @@ export function makeReader(opts: {
       let liveGrid: Gen3GridCellView[] | undefined;
       let placedEffectIds: Set<number> | undefined;
       let liveMeters: Gen3LiveMeters | undefined;
-      let cpuOmittedEmpty = false;
+      let cpuWithheldFm9 = false;
       let activeScene: number | undefined;
       let vp4Structure: Vp4StructureBlob | undefined;
 
@@ -1082,16 +1081,16 @@ export function makeReader(opts: {
           } catch {
             // meters absent; not worth a warning (the grid read still succeeded).
           }
-          // FM9 fw 12 (issue #23): the CPU decode matched the panel on a
-          // populated preset (35 % = 35 %) but read 58 % on an EMPTY preset
-          // whose panel showed 14.5 %. The linear formula cannot go below
-          // 32 %, so with no processing block placed (nothing, or only
-          // Input / Output) it is not trustworthy: omit it there.
-          const processing = [...placedEffectIds].filter((id) => !INPUT_IDS.has(id) && !OUTPUT_IDS.has(id));
-          if (codec.modelByte === FM9_MODEL_BYTE && liveMeters?.cpu_percent !== undefined && processing.length === 0) {
+          // FM9 fw 12: the CPU decode (FM3-sourced, 32 + raw/2) matched the
+          // panel once (35 % = 35 %) and missed twice, at light load: 58 %
+          // against 14.5 % on an empty preset (issue #23) and 58.5 % against
+          // 14.7 % with one MIDI block (issue #23, 0.10.1 re-run). Two of
+          // three readings contradict it, so the FM9 reports no CPU figure,
+          // as the Axe-Fx III does, until it is calibrated.
+          if (codec.modelByte === FM9_MODEL_BYTE && liveMeters?.cpu_percent !== undefined) {
             const { cpu_percent: _wrong, ...rest } = liveMeters;
             liveMeters = rest;
-            cpuOmittedEmpty = true;
+            cpuWithheldFm9 = true;
           }
           // The grid reply proves the device is answering, so a short scene query
           // won't pay a full timeout. (Skipped entirely when the grid read failed,
@@ -1219,15 +1218,15 @@ export function makeReader(opts: {
           (liveMeters.cpu_percent !== undefined
             ? `gen-3 live_meters: cpu_percent (${liveMeters.cpu_percent}%) is the active preset's steady ` +
               'DSP cost (the headroom answer); '
-            : cpuOmittedEmpty
-              ? 'gen-3 live_meters: NO cpu_percent for an empty preset (no block placed besides Input / Output): ' +
-                'on the FM9 the CPU decode read 58 % against a front-panel 14.5 % there, so read CPU on the unit. '
+            : cpuWithheldFm9
+              ? 'gen-3 live_meters: NO cpu_percent on the FM9. The CPU decode is uncalibrated there and reads ' +
+                'far high at light load (58.5 % against a panel 14.7 %), so read CPU on the unit; do not estimate it. '
               : 'gen-3 live_meters: NO cpu_percent on this device. The CPU decode is hardware-falsified on the ' +
                 'Axe-Fx III (it read 72 % against a front-panel 20 %), so read CPU on the unit; do not estimate it. ') +
             'output_left/right are momentary peaks at read time. ' +
             'Decoded from the same sub=0x2E frame as live_grid (no extra round-trip). Evidence: the ' +
             'output meters are FM9-behaviorally-confirmed (they vary across reads); FM3 cpu_percent is ' +
-            'calibrated on hardware (fw 13, ±0.5 %); FM9 cpu_percent is FM3(ForgeFX)-sourced and unconfirmed. The device input meter is not ' +
+            'calibrated on hardware (fw 13, ±0.5 %). The device input meter is not ' +
             'surfaced (its offset is not portable across the gen-3 family).',
         );
       }

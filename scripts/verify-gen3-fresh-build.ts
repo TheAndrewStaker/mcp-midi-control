@@ -14,7 +14,7 @@ import { FM9_CONFIG } from '../packages/fractal-gen3/dist/configs/fm9.js';
 import { FM3_CONFIG } from '../packages/fractal-gen3/dist/configs/fm3.js';
 import { planGen3Build, SHUNT_EFFECT_ID_BASE } from '../packages/fractal-gen3/dist/buildPlan.js';
 import type { PlanContext } from '../packages/fractal-gen3/dist/buildPlan.js';
-import { chainFromLiveGrid } from '../packages/fractal-gen3/dist/applyBuild.js';
+import { chainFromLiveGrid, orderParamsForWrite, paramValueHolds, withDynaCabUnmute } from '../packages/fractal-gen3/dist/applyBuild.js';
 import { SpecValidationError } from '@mcp-midi-control/core/protocol-generic/types.js';
 import type { PresetSpec } from '@mcp-midi-control/core/protocol-generic/types.js';
 import { createGen3Sim } from './_lib/gen3-stateful-sim.js';
@@ -345,6 +345,66 @@ console.log('11. verify_chain walk');
   const sim = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14, initial: [{ row: 3, col: 1, id: 37 }, { row: 3, col: 2, id: 58, mask: 4 }] });
   const v = await fm9.writer.verifyChain!(sim.ctx, { slots: [] });
   check('writer.verifyChain reads the live grid (no Output -> not ok)', !v.ok && v.breaks.some((b) => /no Output/.test(b.reason)), v.summary);
+}
+
+console.log('13. issue #40: param write order, read-back, Dyna-Cab mic 2, routable shunts');
+{
+  // Order: selectors first (model, type, mode, banks, typeN), ratio before the rest, spec order otherwise.
+  const order = (ks: string[]) => orderParamsForWrite(ks.map((k) => [k, 0] as [string, number])).map(([k]) => k).join(',');
+  check('type before the knobs it resets', order(['time', 'lowcut', 'type', 'size']) === 'type,time,lowcut,size', order(['time', 'lowcut', 'type', 'size']));
+  check('delay: model, type, then ratio before feedr', order(['feedr', 'ratio', 'type', 'mix', 'model']) === 'model,type,ratio,feedr,mix', order(['feedr', 'ratio', 'type', 'mix', 'model']));
+  check('cab: mode, banks, IR types, then the rest', order(['dynacab_mic2', 'type1', 'bank1', 'mode', 'level']) === 'mode,bank1,type1,dynacab_mic2,level');
+
+  // Read-back comparison.
+  check('a number within 2 % holds', paramValueHolds(15, 15.2) && paramValueHolds(0, 0.04));
+  check('reset knobs do not hold', !paramValueHolds(15, 20) && !paramValueHolds(450, 20) && !paramValueHolds(31, 32.1));
+  check('a unit string is not judged ("80 Hz")', paramValueHolds('80 Hz', 80));
+
+  // Dyna-Cab second slot.
+  const dc = withDynaCabUnmute('cab', [['mode', 'DYNA-CAB'], ['dynacab_type2', 'X'], ['dynacab_mic2', 'Ribbon']]);
+  check('DYNA-CAB with slot 2 configured adds mute2 "--"', dc.added && dc.entries.some(([k, v]) => k === 'mute2' && v === '--'));
+  check('an explicit mute2 is kept', !withDynaCabUnmute('cab', [['mode', 'DYNA-CAB'], ['dynacab_mic2', 'Ribbon'], ['mute2', 'MUTE']]).added);
+  check('LEGACY mode is left alone', !withDynaCabUnmute('cab', [['mode', 'LEGACY'], ['dynacab_mic2', 'Ribbon']]).added);
+
+  // A placed shunt can be named in routing (dry leg beside a parallel block).
+  const { plan, errors } = planGen3Build({
+    slots: [
+      { slot: { row: 2, col: 1 }, block_type: 'input' },
+      { slot: { row: 2, col: 2 }, block_type: 'delay' },
+      { slot: { row: 3, col: 2 }, block_type: 'reverb' },
+      { slot: { row: 2, col: 3 }, block_type: 'shunt' },
+      { slot: { row: 2, col: 4 }, block_type: 'amp' },
+    ],
+    routing: [
+      { from: 'input', to: 'delay' }, { from: 'input', to: 'reverb' },
+      { from: 'delay', to: 'shunt' }, { from: 'shunt', to: 'amp' }, { from: 'reverb', to: 'amp' }, { from: 'amp', to: 'OUTPUT' },
+    ],
+  } as unknown as PresetSpec, P9);
+  check('routing can name a placed shunt', errors.length === 0 && plan !== undefined, JSON.stringify(errors));
+  check('the shunt cable lands: r2c3 -> r2c4', plan?.cables.some((c) => c.from.row === 2 && c.from.col === 3 && c.to.row === 2 && c.to.col === 4) === true);
+  const two = planGen3Build({ slots: [
+    { slot: { row: 2, col: 2 }, block_type: 'shunt' }, { slot: { row: 2, col: 3 }, block_type: 'shunt', id: 'dry' },
+    { slot: { row: 2, col: 4 }, block_type: 'shunt' }, { slot: { row: 2, col: 5 }, block_type: 'amp' },
+  ] } as unknown as PresetSpec, P9);
+  const ids = (two.plan?.cells ?? []).filter((c) => c.kind === 'shunt' && !c.auto).map((c) => c.id).join(',');
+  if (two.errors.length) console.log('    ', JSON.stringify(two.errors));
+  check('unnamed shunts number in order, an explicit id wins', ids.split(',').sort().join(',') === 'dry,shunt,shunt_3', ids);
+
+  // Executor: type goes out before the knobs, and a knob that did not hold fails the build.
+  const dev = createModernFractalDescriptor(FM9_CONFIG);
+  const REVERB_TYPE_0 = String(Object.values(dev.blocks!.reverb.params.type.enum_values ?? {})[1]);
+  let readQueries: unknown[] = [];
+  dev.reader!.getParams = async (_ctx, queries) => {
+    readQueries = [...queries];
+    return { reads: queries.map((q) => ({ block: q.block, name: q.name, wire_value: 0, display_value: q.name === 'time' ? 20 : q.name === 'mix' ? 30 : 0, unit: 'numeric' as never })), failed_indices: [] };
+  };
+  const sim = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14 });
+  const r = await dev.writer.applyPreset!(sim.ctx, { slots: [{ slot: { row: 3, col: 2 }, block_type: 'reverb', params: { time: 15, mix: 30, type: REVERB_TYPE_0 } }] } as unknown as PresetSpec);
+  const reverbFrames = sim.sent.map((x) => x.bytes).filter((b) => b[5] === 0x01 && (b[6] === 0x09 || b[6] === 0x52) && (b[8] | (b[9] << 7)) === EID.reverb);
+  check('executor: the reverb type (discrete 09) is sent before its knobs (52)', reverbFrames.length === 3 && reverbFrames[0][6] === 0x09 && reverbFrames.slice(1).every((b) => b[6] === 0x52), reverbFrames.map((b) => b[6].toString(16)).join(','));
+  check('executor: every written param is read back', readQueries.length === 3, JSON.stringify(readQueries));
+  check('executor: a knob that did not hold makes the build NOT ok, naming it', !r.ok && /reverb\.time sent 15, reads 20/.test(r.warning ?? ''), r.warning);
+  check('executor: a build that does not hold is not saved', !sim.sent.some((x) => x.bytes[6] === 0x26));
 }
 
 console.log(`\n${ok} ok, ${fail} fail.`);

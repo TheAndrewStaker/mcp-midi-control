@@ -142,6 +142,7 @@ export function planGen3Build(spec: PresetSpec, ctx: PlanContext): { plan?: Buil
   const usedEffect = new Map<number, number>();
   const instancesByBlock = new Map<string, number>();
   let nextShunt = 0;
+  let shuntCount = 0;
   const usedShunts = new Set<number>();
   const allocShunt = (): number => {
     while (usedShunts.has(nextShunt)) nextShunt++;
@@ -170,7 +171,18 @@ export function planGen3Build(spec: PresetSpec, ctx: PlanContext): { plan?: Buil
     }
     let cell: PlannedCell;
     if (slug === 'shunt') {
-      cell = { row, col, effectId: allocShunt(), kind: 'shunt', slotIndex: i };
+      // A placed shunt carries an id so routing[] can name it (issue #40: a
+      // dry leg beside a parallel block needs one where auto-bridging cannot
+      // put it). Unnamed shunts number in spec order: shunt, shunt_2, ...
+      shuntCount++;
+      const ids = slotIdsFor({ block_type: 'shunt', instance: shuntCount, id: s.id });
+      cell = { row, col, effectId: allocShunt(), kind: 'shunt', slotIndex: i, id: ids.canonical };
+      if (byId.has(ids.canonical)) {
+        errors.push({ slot_index: i, path: `${path}.id`, error: `slot id "${ids.canonical}" is used twice; ids must be unique.` });
+        return;
+      }
+      byId.set(ids.canonical, cell);
+      for (const a of ids.aliases) if (!aliasTo.has(a)) aliasTo.set(a, ids.canonical);
     } else {
       const inst = s.instance ?? 1;
       let effectId: number;

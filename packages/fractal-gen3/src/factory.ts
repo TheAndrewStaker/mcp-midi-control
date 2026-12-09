@@ -381,7 +381,18 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
     };
   }
 
-  return {
+  const reader = makeReader({
+    codec, catalog, deviceLabel,
+    getResponseTimeoutMs: GET_RESPONSE_TIMEOUT_MS,
+    channelNames: config.channel_names,
+    // Per-block channel-count derivation requires a device-true catalog
+    // (the maxPid stride floor is unsound on a mined-superset catalog like
+    // the III's) — see reader.ts strideOf.
+    deviceTrueCatalog: config.device_true_roster ?? false,
+    wireStrideByFamily: WIRE_STRIDES_BY_MODEL[config.model_byte],
+  });
+
+  const descriptor: DeviceDescriptor = {
     id: config.id,
     display_name: config.display_name,
     preset_class: 'layout',
@@ -429,17 +440,10 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
     block_aliases: shortBlockNames(catalog.blocks),
     // The serial VP4 refuses set_block, so only grid devices advertise blocks.
     ...(isGrid ? { placeable_blocks: gen3PlaceableBlocks(catalog, deviceLabel) } : {}),
-    reader: makeReader({
-      codec, catalog, deviceLabel,
-      getResponseTimeoutMs: GET_RESPONSE_TIMEOUT_MS,
-      channelNames: config.channel_names,
-      // Per-block channel-count derivation requires a device-true catalog
-      // (the maxPid stride floor is unsound on a mined-superset catalog like
-      // the III's) — see reader.ts strideOf.
-      deviceTrueCatalog: config.device_true_roster ?? false,
-      wireStrideByFamily: WIRE_STRIDES_BY_MODEL[config.model_byte],
-    }),
+    reader,
     writer: makeWriter({
+      // Late-bound, so the descriptor's reader (and a test's stand-in) is the one used.
+      readParams: (ctx, queries) => descriptor.reader!.getParams!(ctx, queries),
       codec,
       catalog,
       shape: {
@@ -466,6 +470,7 @@ export function createModernFractalDescriptor(config: FractalModernConfig): Devi
     block_params_summary: config.block_params_summary,
     concept_keys: Object.keys(conceptKeys).length > 0 ? Object.freeze(conceptKeys) : undefined,
   };
+  return descriptor;
 }
 
 /**
