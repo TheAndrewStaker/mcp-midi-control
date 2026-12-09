@@ -1,0 +1,113 @@
+name: release-on-merge
+
+# Cuts a release when a release commit lands on main, so the maintainer's
+# whole part is "Squash and merge" on the release PR.
+#
+# A release commit is one whose subject starts with "<x.y.z>:" where x.y.z is
+# the version in package.json, and whose tag v<x.y.z> does not exist yet.
+# Every other push to main does nothing here.
+#
+# Steps, in order:
+#   1. tag       create the annotated tag v<x.y.z> on that commit and push it
+#   2. release   run release.yml (preflight, Windows ZIP, GitHub release)
+#   3. npm       publish packages/fractal-midi at the same version, when the
+#                NPM_TOKEN repository secret is set; otherwise print the one
+#                command to run by hand. Skips if that version is already on npm.
+#
+# A pushed tag by hand still works: release.yml keeps its own tag trigger.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Is this a release commit?
+        id: check
+        run: |
+          version=$(node -p "require('./package.json').version")
+          subject=$(git log -1 --format=%s)
+          tag="v$version"
+          if [[ "$subject" != "$version:"* ]]; then
+            echo "Not a release commit (subject does not start with '$version:'). Nothing to do."
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists. Nothing to do."
+            exit 0
+          fi
+          fm=$(node -p "require('./packages/fractal-midi/package.json').version")
+          if [[ "$fm" != "$version" ]]; then
+            echo "::error::packages/fractal-midi is at $fm, not $version. Run npm run release:bump."
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $version."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create and push the tag
+        if: steps.check.outputs.tag != ''
+        run: |
+          tag="${{ steps.check.outputs.tag }}"
+          git config user.name "$(git log -1 --format=%an)"
+          git config user.email "$(git log -1 --format=%ae)"
+          git tag -a "$tag" -m "${tag#v}"
+          git push origin "$tag"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit
+
+  npm:
+    needs: [tag, release]
+    if: needs.tag.outputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install and build fractal-midi
+        run: |
+          npm ci
+          npm run build -w fractal-midi
+
+      - name: Publish fractal-midi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version=$(node -p "require('./packages/fractal-midi/package.json').version")
+          if npm view "fractal-midi@$version" version >/dev/null 2>&1; then
+            echo "fractal-midi@$version is already on npm. Nothing to do."
+            exit 0
+          fi
+          if [[ -z "$NODE_AUTH_TOKEN" ]]; then
+            echo "::warning::NPM_TOKEN is not set, so fractal-midi@$version was NOT published. Publish by hand: cd packages/fractal-midi && npm publish"
+            exit 0
+          fi
+          cd packages/fractal-midi
+          npm publish
+          npm view "fractal-midi@$version" version

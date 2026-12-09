@@ -18,6 +18,7 @@ import {
   buildRequestGridLayout,
   parseGen3GridLayout,
   parseGen3LiveMeters,
+  unpackMsbSeptetStream,
   AXE_FX_III_BLOCKS,
 } from '../packages/fractal-midi/dist/gen3/axe-fx-iii/index.js';
 import { liveGridView } from '../packages/fractal-gen3/dist/reader.js';
@@ -133,34 +134,21 @@ if (existsSync(CAP)) {
   );
   void sorted;
 
-  // ── Live-meters cross-validation (the same sub=0x2E frames) ──────
-  // The 10 reads are of the SAME static preset, so any byte that VARIES is
-  // live telemetry and any byte that is CONSTANT is grid/preset data. This is
-  // the behavioral oracle the meters decode rests on.
+  // ── CPU cross-validation (the same sub=0x2E frames) ──────
+  // The 10 reads are of the SAME static preset. The CPU load is the float32 at
+  // payload 0x0C of the preset-status stream (liveMeters.ts): it must decode to
+  // a steady ~66.2 % with a small jitter, and the preset name must follow it.
   const bytes = resp.map((f) => f.hex.split(/\s+/).map((h) => parseInt(h, 16)));
   const meters = bytes.map((b) => parseGen3LiveMeters(b));
-  // CPU is the preset's steady DSP cost → constant across reads, and the
-  // documented FM9 value is 65.0% (raw byte 66 → 32 + 66*0.5).
-  check('meters: cpu_percent constant across all 10 reads', new Set(meters.map((m) => m.cpu_percent)).size === 1);
-  check('meters: cpu_percent === 65.0 (FM9 capture)', meters[0].cpu_percent === 65, `got ${meters[0].cpu_percent}`);
-  // Output meters bounce with the audio → MUST vary across the reads (this is
-  // exactly what distinguishes them from static grid bytes).
-  check('meters: output_left varies across reads (live meter)', new Set(meters.map((m) => m.output_left)).size > 1);
-  check('meters: output_right varies across reads (live meter)', new Set(meters.map((m) => m.output_right)).size > 1);
-  // The omitted-input justification: ForgeFX's input offset f[588] is CONSTANT
-  // on FM9 (it lands inside the static grid region), i.e. NOT a live input
-  // meter here. Asserting it stays constant documents why we don't surface it.
-  check(
-    'meters: byte 588 (ForgeFX input offset) is constant on FM9 → not a portable input meter',
-    new Set(bytes.map((b) => b[588])).size === 1,
-  );
-  // COMPLETE oracle: because all 10 reads are the same static preset, the FULL
-  // set of varying byte indices IS the full set of live-telemetry bytes. Derive
-  // it and assert it is exactly {34, 35, 36} (excluding the trailing checksum
-  // byte at len-2, which varies trivially with content). This both confirms
-  // f[35]/f[36] are the only meters we decode AND documents byte 34 as an
-  // undecoded telemetry field (a 0..3 counter on FM9) we intentionally do not
-  // surface — so a future reviewer sees it was considered, not missed.
+  const cpus = meters.map((m) => m.cpu_percent ?? Number.NaN);
+  check('meters: cpu_percent decodes on all 10 reads', cpus.every((c) => Number.isFinite(c)), `got ${cpus.join(', ')}`);
+  check('meters: cpu_percent is 66.1..66.3 % (FM9 capture)', cpus.every((c) => c >= 66.1 && c <= 66.3), `got ${cpus.join(', ')}`);
+  check('meters: no output meters reported', meters.every((m) => !('output_left' in m)));
+  const head = unpackMsbSeptetStream(bytes[0], 21, 0x10 + 8);
+  check('meters: the preset name follows the CPU float (alignment)', String.fromCharCode(...head.slice(0x10, 0x18)) === 'Song # 2', JSON.stringify(head.slice(0x10)));
+  // COMPLETE oracle: the only bytes that change across the 10 static reads
+  // (excluding the checksum) are f[34..36], which are exactly the low mantissa
+  // bits of the CPU float. They were once read as output meters; they are not.
   const len = bytes[0].length;
   const checksumIdx = len - 2;
   const varying = new Set<number>();
@@ -170,7 +158,7 @@ if (existsSync(CAP)) {
   }
   const varyingSorted = [...varying].sort((a, b) => a - b);
   check(
-    'meters: complete varying-byte set (excl. checksum) is exactly {34,35,36}',
+    'meters: complete varying-byte set (excl. checksum) is exactly {34,35,36} (the CPU float low bits)',
     varyingSorted.length === 3 && varyingSorted[0] === 34 && varyingSorted[1] === 35 && varyingSorted[2] === 36,
     `got {${varyingSorted.join(',')}}`,
   );

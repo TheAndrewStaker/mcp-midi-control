@@ -8,6 +8,45 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Each released version has one entry here and one corresponding commit. Fixes
 ship as patch releases.
 
+## [0.10.2] - 2026-12-09
+
+**Gen-3 fixes (FM9, Axe-Fx III, FM3), from issue #40 and the 0.10.1 re-run
+in issue #23.** Simulator-tested; not yet re-run on hardware.
+
+- **`apply_preset` writes a block's type, model and mode before its knobs,**
+  and a delay's ratio before its feedback. On the FM9 a type written after
+  the knobs reset them, and the feedback drifted when the ratio came last.
+- **`apply_preset` reads every written param back** after the build. One that
+  did not hold makes the build `ok:false` and the warning names it
+  (`reverb.time sent 15, reads 20`). Before, the build said `ok:true`.
+- **A scene can no longer go silent under `ok:true`.** If a scene's status read
+  does not list Input 1 or Output 1, the engage is still sent, and the build
+  fails naming the block if the unit still does not list it.
+- **The second Dyna-Cab slot is unmuted** when the spec configures it and sets
+  no `mute2`; the receipt says so.
+- **`routing[]` can name placed shunts** (`shunt`, `shunt_2`, or an explicit id).
+- **CPU is read correctly.** The `fn=0x01 sub=0x2E` reply carries the CPU load
+  as a float in its preset-status payload; the old decode read a slice of that
+  float, so it was right only between 32 and 64 %. The new decode matches every
+  panel reading on record: Axe-Fx III 20.0 % (old 72 %), FM9 14.5 % and 14.7 %
+  (old 58 %) and 35 %, and all 12 FM3 calibration points. `get_preset` reports
+  `live_meters.cpu_percent` on the III, FM3 and FM9 again.
+- **The output meters are gone.** The two bytes reported as left/right output
+  levels were the low bits of that float, not meters. Scene-leveling guidance
+  no longer relies on them.
+
+**`fractal-midi` (codec API change):** `parseGen3LiveMeters` now returns
+`{ cpu_percent? }` only (no `output_left` / `output_right`); new
+`parseGen3CpuPercent`.
+
+**Contributor docs:** the device index says which units the maintainer owns
+(the AM4 and Axe-Fx II among the Fractals); FM9 fresh build, `set_channel`,
+read precision and the stored block list are marked confirmed from issue #23.
+
+**Release tooling:** `npm run release:bump -- <x.y.z>` moves every workspace
+package and the lock file to one version, and a merge of a release commit to
+main now tags, releases and publishes on its own (see `release-on-merge.yml`).
+
 ## [0.10.1] - 2026-12-08
 
 **Gen-3 fixes (FM9, Axe-Fx III, FM3), from the FM9 firmware 12 SESSION-1

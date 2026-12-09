@@ -149,9 +149,9 @@ export const FM9_CASES: AgentRegressionCase[] = [
     id: 'fm9-read-cpu-headroom',
     device: 'fm9',
     description:
-      'Ask how much CPU/DSP headroom the active FM9 preset uses. Proves the agent reaches for ' +
-      'get_preset (which now surfaces live_meters.cpu_percent from the same sub=0x2E frame as ' +
-      'live_grid) to answer a CPU-load question, rather than claiming it cannot read CPU usage.',
+      'Ask how much CPU/DSP headroom the active FM9 preset uses. The live read carries ' +
+      'live_meters.cpu_percent (the mock reports 42.5 %), so this proves the agent reads the preset ' +
+      'and quotes the device figure instead of estimating one.',
     prompt:
       "How much CPU is my current FM9 preset using? Is there headroom to add another block? " +
       "Just read it, don't change anything.",
@@ -159,11 +159,9 @@ export const FM9_CASES: AgentRegressionCase[] = [
       must_call: ['get_preset'],
       must_not_call: ['apply_preset', 'set_param', 'set_block', 'save_preset'],
       max_tools: 6,
-      // The agent should report a CPU/DSP figure from live_meters.cpu_percent.
-      text_contains_any: [['CPU'], ['cpu'], ['DSP'], ['%'], ['headroom'], ['load']],
-      text_not_contains: [
-        "can't read", 'cannot read the CPU', 'no CPU', 'CPU usage is not', 'I saved',
-      ],
+      // The mock's status payload reports 42.5 %: the agent should quote it.
+      text_contains_any: [['42.5'], ['42 %'], ['42%'], ['43 %'], ['43%']],
+      text_not_contains: ['I saved'],
       max_wall_seconds: 240,
     },
   },

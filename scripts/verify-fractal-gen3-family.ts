@@ -40,7 +40,7 @@ import {
   type Param,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import { mockConnect } from '@mcp-midi-control/core/midi/transport.js';
-import { makeGen3BroadcastMockResponder } from '@mcp-midi-control/fractal-gen3/parityMock.js';
+import { makeGen3BroadcastMockResponder, MOCK_CPU_PERCENT } from '@mcp-midi-control/fractal-gen3/parityMock.js';
 import { FM3_PARAMS_BY_FAMILY } from 'fractal-midi/gen3/fm3';
 import { FM9_PARAMS_BY_FAMILY } from 'fractal-midi/gen3/fm9';
 import {
@@ -1547,21 +1547,20 @@ async function liveGridChecks(): Promise<void> {
     check('FM9 get_preset fallback still polls placed blocks', snap.slots.length > 0, `slots=${snap.slots.length}`);
   }
 
-  // (b2) FM9 cpu_percent on an EMPTY grid is omitted with a warning (issue #23:
-  //      58 % read against a panel 14.5 %); a populated grid keeps it.
-  {
-    const meterSnap = async (placed: number[]) => {
-      const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte: 0x12, placedEffectIds: placed }), ackLatencyMs: 1 });
-      const ctx = { conn, descriptor: FM9_DESCRIPTOR } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
-      return FM9_DESCRIPTOR.reader!.getPreset!(ctx);
-    };
-    const full = await meterSnap([58, 66, 70]);
-    const empty = await meterSnap([]);
-    const fullMeters = (full as { live_meters?: { cpu_percent?: number } }).live_meters;
-    const emptyMeters = (empty as { live_meters?: { cpu_percent?: number } }).live_meters;
-    check('FM9 get_preset populated grid: cpu_percent reported', typeof fullMeters?.cpu_percent === 'number', JSON.stringify(fullMeters));
-    check('FM9 get_preset empty grid: live_meters still returned, cpu_percent omitted', emptyMeters !== undefined && emptyMeters.cpu_percent === undefined, JSON.stringify(emptyMeters));
-    check('FM9 get_preset empty grid: a warning says why the CPU is missing', (empty.read_warnings ?? []).some((w) => /empty preset/.test(w) && /14\.5/.test(w)), JSON.stringify(empty.read_warnings));
+  // (b2) cpu_percent is the preset-status float (payload 0x0C of the sub=0x2E
+  //      frame) on EVERY gen-3 model; no output meters are reported.
+  for (const [label, desc, modelByte] of [
+    ['Axe-Fx III', AXEFX3_DESCRIPTOR, 0x10],
+    ['FM3', FM3_DESCRIPTOR, 0x11],
+    ['FM9', FM9_DESCRIPTOR, 0x12],
+  ] as const) {
+    const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte, placedEffectIds: [58, 66, 70] }), ackLatencyMs: 1 });
+    const ctx = { conn, descriptor: desc } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
+    const snap = await desc.reader!.getPreset!(ctx);
+    const meters = (snap as { live_meters?: Record<string, unknown> }).live_meters;
+    check(`${label} get_preset: live_meters.cpu_percent is the mock's status float`, meters?.cpu_percent === MOCK_CPU_PERCENT, JSON.stringify(meters));
+    check(`${label} get_preset: no output meters reported`, meters !== undefined && !('output_left' in meters) && !('output_right' in meters), JSON.stringify(meters));
+    check(`${label} get_preset: a warning explains cpu_percent`, (snap.read_warnings ?? []).some((w) => /cpu_percent \(42\.5%\)/.test(w)), JSON.stringify(snap.read_warnings));
   }
 
   // (c) amp type-knob applicability (adopted from ai-tone-assistant).

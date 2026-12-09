@@ -9,6 +9,13 @@ on:
   push:
     tags:
       - 'v*'
+  # release-on-merge.yml calls this after it creates the tag: a tag pushed with
+  # the workflow's own token does not fire the push trigger above.
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
 
 permissions:
   contents: write  # required to create releases
@@ -20,6 +27,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -38,7 +47,7 @@ jobs:
       - name: Verify tag matches package.json version
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ inputs.tag || github.ref_name }}"
           $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $expected = "v$pkgVersion"
           if ($tag -ne $expected) {
@@ -66,7 +75,7 @@ jobs:
         id: assets
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ inputs.tag || github.ref_name }}"
           $version = $tag.TrimStart('v')
           $src = "build/dist/mcp-midi-control-v$version.zip"
           if (-not (Test-Path $src)) {
@@ -89,7 +98,7 @@ jobs:
         id: notes
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ inputs.tag || github.ref_name }}"
           $version = $tag.TrimStart('v')
           $body = ""
           if (Test-Path CHANGELOG.md) {
@@ -138,7 +147,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "${{ inputs.tag || github.ref_name }}"
           $versioned = "${{ steps.assets.outputs.versioned }}"
           $stable = "${{ steps.assets.outputs.stable }}"
           $notesFile = "${{ steps.notes.outputs.notes_file }}"

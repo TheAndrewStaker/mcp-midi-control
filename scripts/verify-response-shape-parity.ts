@@ -175,7 +175,7 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       // linear 4-slot device with no grid, so there is no grid to read.
       live_grid: 'AM4 is a linear 4-slot device with no routing grid; the gen-3 live_grid read does not apply.',
       // live_meters rides the gen-3 sub=0x2E frame; AM4 has no such frame.
-      live_meters: 'AM4 has no gen-3 sub=0x2E telemetry frame; live CPU/output meters do not apply.',
+      live_meters: 'AM4 has no gen-3 sub=0x2E telemetry frame; the live CPU meter does not apply.',
       // The AM4 reads the name stored at the loaded location (best-effort).
       // The parity mock does not answer the location read, so it is absent here.
       name: 'Read from the loaded location on hardware; the parity mock answers no location read, so the key is absent in this run.',
@@ -215,7 +215,7 @@ const ALLOWLIST: Record<string, DeviceAllowlist> = {
       // different (gen-2) codec with no sub=0x2E grid query.
       live_grid: 'Axe-Fx II is a gen-2 device; the gen-3 live_grid (fn=0x01 sub=0x2E) read does not apply.',
       // live_meters rides the gen-3 sub=0x2E frame; the gen-2 II has no such frame.
-      live_meters: 'Axe-Fx II is a gen-2 device with no sub=0x2E telemetry frame; live CPU/output meters do not apply.',
+      live_meters: 'Axe-Fx II is a gen-2 device with no sub=0x2E telemetry frame; the live CPU meter does not apply.',
       // read_warnings is conditional on BOTH devices: present only when a
       // partial read fails. On a clean read neither device emits it.
       read_warnings: 'Conditional field, present only on a partial-read failure; absent on a clean read.',

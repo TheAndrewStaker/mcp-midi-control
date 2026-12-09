@@ -1688,30 +1688,21 @@ export interface PresetSnapshot {
    */
   live_grid?: readonly Gen3GridCellView[];
   /**
-   * gen-3 only: live DSP/CPU + stereo-output meters, decoded from the SAME
-   * `fn=0x01 sub=0x2E` frame the `live_grid` is read from (zero extra wire
-   * round-trips). `cpu_percent` is the steady DSP cost of the active preset
-   * (the most useful field for a one-shot read — it answers "how much headroom
-   * does this patch leave"); the output meters are momentary peaks at read time.
-   * FM9-cross-validated, community beta. Present only on a gen-3 active-buffer
-   * read where the sub=0x2E frame arrived; absent on II/AM4/Hydra and on
-   * stored-by-location reads. The device's INPUT meter is intentionally not
-   * surfaced — its offset is FM3-frame-specific and not portable across the
-   * gen-3 family (see fractal-midi `liveMeters.ts`).
+   * gen-3 only: the active preset's CPU load, decoded from the preset-status
+   * payload of the SAME `fn=0x01 sub=0x2E` frame the `live_grid` is read from
+   * (zero extra wire round-trips). Present only on a gen-3 active-buffer read
+   * where that frame arrived with a valid status payload; absent on
+   * II/AM4/Hydra and on stored-by-location reads.
    */
   live_meters?: Gen3LiveMeters;
   _meta: PresetSnapshotMeta;
 }
 
-/** gen-3 live telemetry (CPU + stereo output meters) from a sub=0x2E read. */
+/** gen-3 live telemetry from a sub=0x2E read. */
 export interface Gen3LiveMeters {
-  /** DSP/CPU utilization, percent. Steady for a given preset. Absent on the
-   *  Axe-Fx III, where the decode is hardware-falsified (no figure beats a wrong one). */
+  /** DSP/CPU utilization of the active preset, percent (0.1 resolution). Steady
+   *  for a given preset. Community beta: matches every recorded panel reading. */
   cpu_percent?: number;
-  /** Output meter, LEFT channel, normalized 0..1 (momentary). */
-  output_left: number;
-  /** Output meter, RIGHT channel, normalized 0..1 (momentary). */
-  output_right: number;
 }
 
 export interface PresetSnapshotSlot extends PresetSlotSpec {

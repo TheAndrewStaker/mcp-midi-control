@@ -1,127 +1,124 @@
 /**
- * Gen-3 live-meters codec goldens (fn=0x01 sub=0x2E telemetry payload).
+ * Gen-3 CPU decode goldens (fn=0x01 sub=0x2E preset-status payload).
  *
- * The decode (`cpu% = 32 + f[37]*0.5`, `outL = f[35]/127`, `outR = f[36]/127`,
- * F0-included offsets) is cross-validated against our FM9 capture: across the
- * 10 same-preset sub=0x2E reads only [35]/[36] varied (output meters bouncing)
- * while [37] held constant at 66 (→ 65.0% CPU). These goldens lock the offsets
- * and arithmetic; the real-capture cross-validation runs in
- * `scripts/verify-gen3-grid-layout.ts` against the gitignored sample.
+ * The CPU load is a little-endian float32 percent at payload offset 0x0C, the
+ * payload being one continuous MSB-first septet stream from f[21] with its
+ * byte count at f[19..20] (see `liveMeters.ts` for the evidence). These cases
+ * lock: the decode against real FM9 / FM3 frames, the panel readings that the
+ * old one-byte decode got wrong, and the frame-validity gates.
  */
-import { parseGen3LiveMeters } from '../../../src/gen3/axe-fx-iii/index.js';
+import { parseGen3LiveMeters, parseGen3CpuPercent } from '../../../src/gen3/axe-fx-iii/index.js';
+import { fractalChecksum } from '../../../src/shared/checksum.js';
+import { FM9_SONG2_A, FM9_SONG2_B, FM3_CLAUDEAUTO } from './sub2eStatusFrames.fixture.js';
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(msg);
 }
 
-/** Build a sub=0x2E frame (F0-included) with given meter bytes; padded long. */
-function buildFrame(outL: number, outR: number, cpuRaw: number, len = 755): number[] {
-  const f = new Array(len).fill(0);
-  f[0] = 0xf0;
-  f[1] = 0x00;
-  f[2] = 0x01;
-  f[3] = 0x74;
-  f[4] = 0x12; // FM9 model byte
-  f[5] = 0x01; // fn = parameter set/get
-  f[6] = 0x2e; // sub = grid/meters
-  f[35] = outL;
-  f[36] = outR;
-  f[37] = cpuRaw;
-  f[len - 1] = 0xf7;
-  return f;
+const hex = (s: string): number[] => s.trim().split(/\s+/).map((b) => parseInt(b, 16));
+
+/** Pack bytes into one continuous MSB-first septet stream (the device's packing). */
+function packMsbSeptets(bytes: readonly number[]): number[] {
+  const bits = bytes.map((b) => b.toString(2).padStart(8, '0')).join('');
+  const padded = bits.padEnd(Math.ceil(bits.length / 7) * 7, '0');
+  const out: number[] = [];
+  for (let i = 0; i < padded.length; i += 7) out.push(parseInt(padded.slice(i, i + 7), 2));
+  return out;
+}
+
+/** A checksum-valid status reply whose payload carries `cpu` at 0x0C. */
+function statusFrame(model: number, cpu: number, payloadLen = 640): number[] {
+  const payload = new Array(payloadLen).fill(0);
+  const f32 = new DataView(new ArrayBuffer(4));
+  f32.setFloat32(0, cpu, true);
+  for (let i = 0; i < 4; i++) payload[0x0c + i] = f32.getUint8(i);
+  const head = [0xf0, 0x00, 0x01, 0x74, model, 0x01, 0x2e, ...new Array(12).fill(0), payloadLen & 0x7f, payloadLen >> 7];
+  const body = [...head, ...packMsbSeptets(payload)];
+  return [...body, fractalChecksum(body), 0xf7];
 }
 
 const cases: Array<() => void> = [];
 
-// 0. Axe-Fx III (model 0x10): no CPU figure. The formula read 72 % against a
-//    front-panel 20 % on fw 32.06, so the field is omitted; output meters stay.
+// 0. Real FM9 frames: steady ~66.2 % across reads; the old byte decode said 65.
 cases.push(() => {
-  const f = buildFrame(97, 7, 80);
-  f[4] = 0x10;
-  const m = parseGen3LiveMeters(f);
-  assert(m.cpu_percent === undefined, `III must not report cpu_percent, got ${m.cpu_percent}`);
-  assert(m.output_left > 0 && m.output_right > 0, 'III output meters still decode');
+  const a = parseGen3CpuPercent(hex(FM9_SONG2_A));
+  const b = parseGen3CpuPercent(hex(FM9_SONG2_B));
+  assert(a !== undefined && Math.abs(a - 66.2645) < 1e-3, `FM9 frame A should read 66.26 %, got ${a}`);
+  assert(b !== undefined && Math.abs(b - 66.1782) < 1e-3, `FM9 frame B should read 66.18 %, got ${b}`);
+  assert(parseGen3LiveMeters(hex(FM9_SONG2_A)).cpu_percent === 66.3, 'FM9 cpu_percent rounds to 66.3');
 });
 
-// 1. The exact FM9-capture values: [37]=66 → 65.0%, plus a representative
-//    output-meter frame ([35]=97, [36]=7 from the first captured grid read).
+// 1. Real FM3 frame (590 bytes, 496-byte payload): 17.27 %; the old decode said 66.5.
 cases.push(() => {
-  const m = parseGen3LiveMeters(buildFrame(97, 7, 66));
-  assert(m.cpu_percent === 65, `cpu_percent should be 65, got ${m.cpu_percent}`);
-  assert(m.output_left === Math.round((97 / 127) * 1000) / 1000, `outL mismatch: ${m.output_left}`);
-  assert(m.output_right === Math.round((7 / 127) * 1000) / 1000, `outR mismatch: ${m.output_right}`);
+  const c = parseGen3CpuPercent(hex(FM3_CLAUDEAUTO));
+  assert(c !== undefined && Math.abs(c - 17.2671) < 1e-3, `FM3 frame should read 17.27 %, got ${c}`);
+  assert(parseGen3LiveMeters(hex(FM3_CLAUDEAUTO)).cpu_percent === 17.3, 'FM3 cpu_percent rounds to 17.3');
 });
 
-// 2. Boundaries: raw CPU 0 → 32.0%, raw 127 → 95.5%; full-scale meter → 1.
+// 2. No output meters any more: f[35]/f[36] were the float's low mantissa bits.
 cases.push(() => {
-  const lo = parseGen3LiveMeters(buildFrame(0, 0, 0));
-  assert(lo.cpu_percent === 32, `cpu floor should be 32, got ${lo.cpu_percent}`);
-  assert(lo.output_left === 0 && lo.output_right === 0, 'zero meters → 0');
-  const hi = parseGen3LiveMeters(buildFrame(127, 127, 127));
-  assert(hi.cpu_percent === 95.5, `cpu ceil should be 95.5, got ${hi.cpu_percent}`);
-  assert(hi.output_left === 1 && hi.output_right === 1, 'full-scale meters → 1');
+  const m = parseGen3LiveMeters(hex(FM9_SONG2_A)) as Record<string, unknown>;
+  assert(!('output_left' in m) && !('output_right' in m), 'output meters must not be reported');
 });
 
-// 3. Works on an FM3-length frame too (offsets are pre-grid, device-invariant).
+// 3. Panel readings the old byte decode got wrong now round-trip, on every model:
+//    III 20.0 % (old 72), FM9 empty 14.5 % (old 58), FM9 built 35 %, FM3 82.5 % / 52.8 %.
 cases.push(() => {
-  const m = parseGen3LiveMeters(buildFrame(64, 32, 40, 590));
-  assert(m.cpu_percent === 52, `fm3-length cpu should be 52, got ${m.cpu_percent}`);
+  for (const [model, cpu] of [[0x10, 20], [0x12, 14.5], [0x12, 35], [0x11, 82.5], [0x11, 52.8], [0x12, 0], [0x10, 100]] as const) {
+    const len = model === 0x11 ? 496 : 640;
+    const got = parseGen3LiveMeters(statusFrame(model, cpu, len)).cpu_percent;
+    assert(got === cpu, `model 0x${model.toString(16)} ${cpu} % decoded as ${got}`);
+  }
 });
 
-// 4. A non-sub=0x2E frame throws (no silent mis-decode of another frame type).
+// 4. The wire byte the old decode read (f[37]) is bits 17..23 of the float.
+//    Every recorded (f[37], panel) pair is consistent with that: for each, the
+//    smallest float in the panel's octave whose f[37] equals the recorded byte
+//    sits within 0.5 % of the panel (the 12-point FM3 calibration, fw 13, and
+//    the III / FM9 readings that falsified the old decode).
 cases.push(() => {
+  const points: Array<[number, number]> = [
+    [82, 82.5], [72, 72.0], [57, 61.0], [51, 57.7], [43, 54.0], [41, 52.8],
+    [78, 78.3], [76, 76.4], [74, 73.8], [66, 66.2], [60, 62.0], [41, 52.9],
+    [80, 20.0], [52, 14.5], [53, 14.7], [6, 35.0],
+  ];
+  for (const [raw, panel] of points) {
+    const octave = 2 ** Math.floor(Math.log2(panel));
+    const sliceFloor = octave * (1 + (raw & 0x3f) / 64);
+    assert(Math.abs(sliceFloor - panel) <= 0.5, `f[37]=${raw} puts ${sliceFloor} % next to a panel ${panel} %`);
+    const f = statusFrame(0x11, sliceFloor, 496);
+    assert(f[37] === raw, `${sliceFloor} % should put ${raw} in f[37], got ${f[37]}`);
+  }
+});
+
+// 5. Validity gates: a bad checksum, a wrong length, or a missing status
+//    payload gives no CPU figure (never a guessed one).
+cases.push(() => {
+  const good = statusFrame(0x12, 40);
+  const badSum = [...good];
+  badSum[badSum.length - 2] ^= 1;
+  assert(parseGen3CpuPercent(badSum) === undefined, 'bad checksum rejected');
+  const short = [...good.slice(0, -3), ...good.slice(-2)];
+  assert(parseGen3CpuPercent(short) === undefined, 'length mismatch rejected');
+  const tiny = [0xf0, 0x00, 0x01, 0x74, 0x12, 0x01, 0x2e, 0x00];
+  const t = [...tiny, fractalChecksum(tiny), 0xf7];
+  assert(parseGen3CpuPercent(t) === undefined, 'no payload, no CPU');
+  assert(parseGen3LiveMeters(t).cpu_percent === undefined, 'meters carry no CPU for a bare frame');
+  assert(parseGen3CpuPercent(statusFrame(0x12, 250)) === undefined, 'out-of-range value rejected');
+  assert(parseGen3CpuPercent(statusFrame(0x12, Number.NaN)) === undefined, 'NaN rejected');
+});
+
+// 6. A non-sub=0x2E frame throws (no silent mis-decode of another frame type).
+cases.push(() => {
+  const f = statusFrame(0x12, 40);
+  f[6] = 0x09;
   let threw = false;
   try {
-    // fn=0x01 sub=0x09 (a set-value frame), not 0x2E.
-    const f = buildFrame(10, 10, 10);
-    f[6] = 0x09;
     parseGen3LiveMeters(f);
   } catch {
     threw = true;
   }
   assert(threw, 'a non-sub=0x2E frame must throw');
-});
-
-// 5. A frame too short for the CPU offset throws (no partial decode).
-cases.push(() => {
-  let threw = false;
-  try {
-    parseGen3LiveMeters([0xf0, 0x00, 0x01, 0x74, 0x12, 0x01, 0x2e, 0xf7]);
-  } catch {
-    threw = true;
-  }
-  assert(threw, 'a frame too short for the meter region must throw');
-});
-
-// 6. A BLOCK-TARGETED sub=0x2E frame (target bytes [8]/[10] populated) decodes
-//    the SAME meters: in the FM3 capture (fm3-community-2026-06-12, job3,
-//    three block-targeted reads of one static preset) f[35]/f[36] varied
-//    (output meters) while f[37]=69 held constant. The earlier
-//    refusal's premise ("bytes 35-37 are not meters there") was never
-//    established. Parity with parseGen3GridLayout.
-cases.push(() => {
-  const f = buildFrame(38, 40, 69, 590);
-  f[4] = 0x11; // FM3 model byte (the capture the evidence comes from)
-  f[8] = 0x3a; // effectId populated → block-targeted
-  f[10] = 0x0a; // paramId populated
-  const m = parseGen3LiveMeters(f);
-  // FM3 piecewise decode (fw 13 calibration): raw 69 >= 64 reads 69 %.
-  assert(m.cpu_percent === 69, `block-targeted FM3 cpu should be 69, got ${m.cpu_percent}`);
-  assert(m.output_left === Math.round((38 / 127) * 1000) / 1000, `block-targeted outL mismatch: ${m.output_left}`);
-});
-
-// 7. FM3 piecewise CPU (12 hand readings, fw 13, 2026-10-23, all within ±0.5 %):
-//    below 64 the linear formula holds, from 64 the byte is the percent. The
-//    same raw values on the FM9 model byte keep the linear formula.
-cases.push(() => {
-  const fm3 = (raw: number) => {
-    const f = buildFrame(0, 0, raw, 590);
-    f[4] = 0x11;
-    return parseGen3LiveMeters(f).cpu_percent;
-  };
-  for (const [raw, want] of [[0, 32], [41, 52.5], [60, 62], [63, 63.5], [64, 64], [67, 67], [82, 82], [127, 127]] as const)
-    assert(fm3(raw) === want, `FM3 raw ${raw} should read ${want} %, got ${fm3(raw)}`);
-  assert(parseGen3LiveMeters(buildFrame(0, 0, 82)).cpu_percent === 73, 'FM9 keeps the linear formula');
 });
 
 export function runGen3LiveMetersTests(): void {

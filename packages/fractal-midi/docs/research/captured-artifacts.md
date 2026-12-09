@@ -267,7 +267,8 @@ manifest.
   Multiplexer 191, Synth 130 without input, Send 182 / Return 186, instances
   47/71/119, shunts 1024..1037; CPU byte f[37] per preset.
 - **Mined**: corrected grid cell word (u16 id + u16 mask from bit 45) and the
-  FM3 piecewise CPU decode, both in `gridLayout.ts` / `liveMeters.ts`; goldens
+  FM3 piecewise CPU decode (superseded 2026-12-09: CPU is a float32 in the
+  preset-status payload, `liveMeters.ts`), in `gridLayout.ts` / `liveMeters.ts`; goldens
   G04/G05 in `test/gen3/axe-fx-iii/gridlayout.test.ts`.
 - **Un-mined**: the FM3-only field at f[76..110].
 - **Primitives**: [[../research/primitives/gen3-sub2e-grid-region-tail-anchor]] +

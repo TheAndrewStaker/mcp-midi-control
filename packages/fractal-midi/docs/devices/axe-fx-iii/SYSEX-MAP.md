@@ -1255,32 +1255,28 @@ Output1(42)@r1c2 (input masks 0x02 = row 1 under the corrected cell word). Golde
 `test/gen3/axe-fx-iii/gridlayout.test.ts` + the capture cross-validation in
 `scripts/verify-gen3-grid-layout.ts`.
 
-#### sub=0x2E live-meters payload (CPU + output meters): decoded, FM9-cross-validated
+#### sub=0x2E preset-status payload (CPU load): decoded, matches every panel reading
 
-The **same** empty-target sub=0x2E reply carries live telemetry in fixed low
-offsets, **before** the grid region. Offsets are into the FULL frame WITH the
-leading `F0` (so `f[0]=F0`, `f[5]=fn`, `f[6]=sub`):
+The **same** empty-target sub=0x2E reply opens with a preset-status payload.
+Offsets are into the FULL frame WITH the leading `F0`:
 
 ```
-cpu_percent   = 32 + f[37] * 0.5      (7-bit field → range 32.0 .. 95.5 %)
-output_left   = f[35] / 127           (0..1, momentary peak)
-output_right  = f[36] / 127           (0..1, momentary peak)
+f[19..20]  payload byte count n (14-bit; 496 on FM3, 640 on FM9)
+f[21..]    n bytes, one continuous MSB-first septet stream
+payload    0x0C float32 LE = CPU %, 0x10 preset name (32 B), then scene name
 ```
 
-**Provenance + evidence:** offsets/arithmetic from the MIT-licensed **ForgeFX**
-project (its own FM3 fw-12.0 hardware testing), INDEPENDENTLY cross-validated
-here against our FM9 capture `fm9-receive-preset-from-device-harp-2026-06-04`
-(model 0x12). The 10 sub=0x2E reads are all of the SAME static preset, so the
-*behavioral oracle* is "a byte that VARIES across reads is live telemetry, a
-byte that is CONSTANT is grid/preset data." In the capture, exactly `f[35]`
-(32..122) and `f[36]` (7..119) vary widely, a stereo output meter bouncing
-with the audio, while `f[37]` is CONSTANT at 66 (→ a steady 65.0 % DSP load,
-plausible for a preset's fixed cost). This matches the CPU-steady /
-meters-bouncing signature and agrees with ForgeFX's offsets. Codec:
-`liveMeters.ts` (`parseGen3LiveMeters`); goldens
-`test/gen3/axe-fx-iii/livemeters.test.ts`; the capture cross-validation runs in
-`scripts/verify-gen3-grid-layout.ts`. Surfaced as `live_meters` on gen-3
-`get_preset` (active buffer), free, since the grid read already pulls this frame.
+**Evidence:** the full float matches every recorded panel reading (Axe-Fx III
+20.0 %, FM9 14.5 % / 14.7 % / 35 %, 12 FM3 calibration points). The earlier
+decode `cpu = 32 + f[37]*0.5` read bits 17..23 of this float, which is right only
+between 32 and 64 %. **f[35] / f[36] are not output meters**: they are the float's
+low mantissa bits, which is why they vary across reads of a static preset. ForgeFX
+reached the same float decode independently (2026-11-25). Codec: `liveMeters.ts`
+(`parseGen3LiveMeters`, `parseGen3CpuPercent`); goldens
+`test/gen3/axe-fx-iii/livemeters.test.ts` (real FM9 + FM3 frames); capture
+cross-validation in `scripts/verify-gen3-grid-layout.ts`. Primitive:
+`research/primitives/gen3-sub2e-live-meters.md`. Surfaced as
+`live_meters.cpu_percent` on gen-3 `get_preset` (active buffer).
 
 **INPUT meter deliberately NOT surfaced.** ForgeFX reads an input meter at
 `f[588]`, but that offset is FM3-frame-length-specific (the FM3 frame is ~590B,
@@ -1828,15 +1824,11 @@ Ghidra. See BK-055 below for what already ships instead.
 **The underlying capability BK-055 wants is ALREADY DECODED AND SHIPPED**,
 just not via `SYSEX_DSP_MESSAGE`. The gen-3 family's `fn=0x01 sub=0x2E`
 empty-target reply (the SAME frame `parseGen3GridLayout` reads the live
-routing grid from) carries live telemetry in fixed low offsets (see the
-"sub=0x2E live-meters payload" section above): `cpu_percent = 32 +
-f[37]*0.5` (7-bit field, 32.0..95.5% range), plus stereo output meters.
-Cross-validated (independent ForgeFX FM3 hardware testing + our own FM9
-capture's varies-iff-telemetry behavioral oracle); ships in
-`src/gen3/axe-fx-iii/liveMeters.ts` (`parseGen3LiveMeters`), surfaced on
-`get_preset`'s `live_meters` field. Per the shipping-bar rule (evidence, not
-hardware, gates shipping): this is DONE, community-beta, awaiting a
-front-panel cross-check to flip "untested" to "confirmed"; it is NOT a gap.
+routing grid from) carries the CPU load as a float32 at payload 0x0C of its
+preset-status stream (see the "sub=0x2E preset-status payload" section above;
+corrected 2026-12-09 from an earlier one-byte decode). Ships in
+`src/gen3/axe-fx-iii/liveMeters.ts`, surfaced on `get_preset`'s
+`live_meters.cpu_percent`. Community-beta; it is NOT a gap.
 
 `scripts/probe-iii-dsp-usage.ts` (new, read-only) exercises exactly this
 path as its PRIMARY job (send the sub=0x2E empty-target query, print

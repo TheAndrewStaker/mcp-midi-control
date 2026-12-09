@@ -32,7 +32,7 @@
  * golden-tested here so a regression surfaces in `npm test`.
  */
 import { fractalChecksum } from 'fractal-midi/shared';
-import { packValue16 } from 'fractal-midi/gen3/axe-fx-iii';
+import { packValue16, writeGen3StatusCpu } from 'fractal-midi/gen3/axe-fx-iii';
 
 const SYSEX_START = 0xf0;
 const SYSEX_END = 0xf7;
@@ -277,6 +277,7 @@ export { encode14 as gen3Encode14, decode14 as gen3Decode14 };
 export function buildGen3GridLayoutFrame(
   modelByte: number,
   cells: ReadonlyArray<{ row: number; col: number; id: number; mask: number }>,
+  cpuPercent = 42.5,
 ): number[] {
   const rows = modelByte === GEN3_MODEL_FM3 ? 4 : 6;
   const cols = modelByte === GEN3_MODEL_FM3 ? 12 : 14;
@@ -298,7 +299,9 @@ export function buildGen3GridLayoutFrame(
   }
   const header = new Array<number>(361).fill(0);
   header.splice(0, 6, 0x00, 0x01, 0x74, modelByte, FN_PARAMETER_SETGET, SUB_LAYOUT_MAP);
-  return recomputeGen3Checksum([0xf0, ...header.slice(0, 361), ...region, 0x00, 0xf7]);
+  const frame = [0xf0, ...header.slice(0, 361), ...region, 0x00, 0xf7];
+  writeGen3StatusCpu(frame, cpuPercent); // the preset-status payload carries the CPU load
+  return recomputeGen3Checksum(frame);
 }
 
 /** Build a fn=0x13 status dump reply: `id lo, id hi, dd` per block (dd: bit0 bypass, bits 1-3 channel, bits 4-6 channel count). */

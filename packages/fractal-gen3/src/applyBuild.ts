@@ -41,6 +41,8 @@
  *  9. Save only when the build is fully ok, inside the budget, authorized.
  */
 import type {
+  BatchReadResult,
+  ParamQuery,
   ApplyPresetOptions,
   ApplyResult,
   ChainIntegrityResult,
@@ -103,6 +105,8 @@ export interface BuildDeps {
   /** Test hooks. */
   sleep?: (ms: number) => Promise<void>;
   loadTemplate?: (modelByte: number) => ParsedPresetDump | undefined;
+  /** The reader's get_params, for the param read-back after the build (absent: no read-back). */
+  readParams?: (ctx: DispatchCtx, queries: readonly ParamQuery[]) => Promise<BatchReadResult>;
 }
 
 /** Plan a spec for this device (preflight + executor share it). */
@@ -429,7 +433,8 @@ async function realizeTargetLive(
     active = (await readActiveScene(ctx, codec, timeout)) ?? 1;
     st.frames++;
   }
-  await writeSlotParams(deps, ctx, spec, st, push, overBudget, (effectId) => plan.scenes[active - 1]?.blocks.find((b) => b.effectId === effectId)?.channel ?? 0);
+  await writeSlotParams(deps, ctx, spec, st, push, overBudget, (effectId) => plan.scenes[active - 1]?.blocks.find((b) => b.effectId === effectId)?.channel ?? 0, notes);
+  if (!st.budgetExceeded) await verifySlotParams(deps, ctx, spec, st, push, notes);
 
   // 6. Scenes. A default build reads the active scene once and walks every
   // scene only if it is not what the plan holds.
@@ -486,7 +491,16 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
     let wrote = 0;
     for (const b of sc.blocks) {
       const live = status.find((e) => e.effectId === b.effectId);
-      if (!live) continue; // reported by the verify step (block not placed)
+      if (!live) {
+        // Not in the status read. Placement is judged by the verify step, but
+        // the scene's engaged state would go unchecked, so an Input/Output
+        // left bypassed could leave the scene silent under ok:true. Send the
+        // planned bypass anyway; the re-read below must then list it.
+        const rej = await watch(codec.buildSetBypass(b.effectId, b.bypassed), SCENE_WRITE_WINDOW_MS);
+        wrote++;
+        if (rej && !isAmbiguousCode(rej)) push({ op: 'set_bypass', target: `scene ${sc.scene} ${b.id}`, acked: false, warning: `${deviceLabel} rejected the bypass: ${deps.formatErrorCode(rej)}` });
+        continue;
+      }
       if (!b.bypassOnly && live.channel !== b.channel) {
         const rej = await watch(codec.buildSetChannel(b.effectId, b.channel as 0 | 1 | 2 | 3), SCENE_WRITE_WINDOW_MS);
         wrote++;
@@ -504,10 +518,14 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
       const l = check?.find((e) => e.effectId === b.effectId);
       return l !== undefined && ((!b.bypassOnly && l.channel !== b.channel) || l.bypassed !== b.bypassed);
     });
+    const unseen = check === undefined ? [] : sc.blocks.filter((b) => !check.some((e) => e.effectId === b.effectId));
     push(check === undefined
       ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, unconfirmed: true, warning: `scene ${sc.scene}: written but the re-read did not answer` }
-      : wrong.length > 0
-        ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: `scene ${sc.scene}: ${wrong.map((b) => `${b.id} should be ${b.bypassOnly ? '' : `${chName(b.channel)}/`}${b.bypassed ? 'bypassed' : 'engaged'}`).join(', ')}, the unit holds otherwise` }
+      : wrong.length > 0 || unseen.length > 0
+        ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: [
+            ...(wrong.length > 0 ? [`scene ${sc.scene}: ${wrong.map((b) => `${b.id} should be ${b.bypassOnly ? '' : `${chName(b.channel)}/`}${b.bypassed ? 'bypassed' : 'engaged'}`).join(', ')}, the unit holds otherwise`] : []),
+            ...(unseen.length > 0 ? [`scene ${sc.scene}: ${unseen.map((b) => b.id).join(', ')} not in the unit's status read, so ${unseen.length === 1 ? 'its' : 'their'} engaged state is unconfirmed (the bypass was sent); check the scene is not silent`] : []),
+          ].join('; ') }
         : { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: true, display_value: sc.blocks.filter((b) => !b.bypassOnly).map((b) => `${b.id}:${chName(b.channel)}${b.bypassed ? '/byp' : ''}`).join(' ') });
     if (sc.name !== undefined && !overBudget()) {
       const r = await writer.rename!(ctx, `scene:${sc.scene}`, sc.name);
@@ -522,6 +540,128 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
  * selects each channel in turn on the active scene, then selects
  * `restoreChannel(effectId)` again so the scene holds what the plan says.
  */
+/**
+ * Write order within one block (and channel). A type / model change resets
+ * the block's other knobs on gen-3, and some knobs are scaled by another
+ * (delay `feedr` by `ratio`), so the selectors go first and the rest keep
+ * the spec's order. FM9 fw 12, issue #40: reverb time / low cut and drive
+ * level sent before `type` read back at their defaults with ok:true, and
+ * `feedr` sent before `ratio` drifted (31 -> 32.1).
+ */
+export function paramWriteRank(name: string): number {
+  if (name === 'model') return 0;
+  if (name === 'type') return 1;
+  if (name === 'mode') return 2;
+  if (/^bank\d$/.test(name)) return 3;
+  if (/^type\d$/.test(name)) return 4;
+  if (name === 'ratio') return 5;
+  return 6;
+}
+
+export function orderParamsForWrite<T>(entries: Array<[string, T]>): Array<[string, T]> {
+  return entries.map((e, i) => ({ e, i, r: paramWriteRank(e[0]) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.e);
+}
+
+/**
+ * Dyna-Cab: a spec that configures the second cab slot (`dynacab_type2` /
+ * `dynacab_mic2`) on a DYNA-CAB cab means it to be heard, but the slot keeps
+ * its LEGACY mute (issue #40: `mute2` read MUTE, only mic 1 audible). Unmute
+ * it unless the spec set `mute2` itself.
+ */
+export function withDynaCabUnmute(slug: string, entries: Array<[string, unknown]>): { entries: Array<[string, unknown]>; added: boolean } {
+  if (slug !== 'cab') return { entries, added: false };
+  const keys = new Set(entries.map(([k]) => k));
+  const mode = entries.find(([k]) => k === 'mode')?.[1];
+  const dyna = typeof mode === 'string' ? mode.trim().toUpperCase().replace(/[\s_]/g, '-') === 'DYNA-CAB' : mode === 1;
+  if (!dyna || keys.has('mute2') || !(keys.has('dynacab_type2') || keys.has('dynacab_mic2'))) return { entries, added: false };
+  return { entries: [...entries, ['mute2', '--']], added: true };
+}
+
+/**
+ * Read back every param the build wrote, one bulk read per block, and fail
+ * the write that did not hold. A set ack only says the unit took the frame;
+ * a later write in the same block (a type change, a scaling knob) can still
+ * move it, which issue #40 saw as ok:true with knobs back at their defaults.
+ * Numbers compare within 2 % (or 0.05); names compare case-blind.
+ */
+export function paramValueHolds(sent: unknown, read: number | string): boolean {
+  if (typeof sent === 'number' && typeof read === 'number') return Math.abs(read - sent) <= Math.max(0.02 * Math.abs(sent), 0.05);
+  if (typeof sent === 'string' && typeof read === 'string') return sent.trim().toUpperCase() === read.trim().toUpperCase();
+  if (typeof sent === 'string' && typeof read === 'number' && sent.trim() !== '' && Number.isFinite(Number(sent))) return paramValueHolds(Number(sent), read);
+  return true; // shapes differ (e.g. a name read back as a number): not judged here
+}
+
+async function verifySlotParams(
+  deps: BuildDeps,
+  ctx: DispatchCtx,
+  spec: PresetSpec,
+  st: BuildState,
+  push: (w: WriteResult) => void,
+  notes: string[],
+): Promise<void> {
+  if (deps.readParams === undefined) return;
+  const queries: Array<{ block: string; name: string; channel?: string; instance?: number; sent: unknown }> = [];
+  for (const slotSpec of spec.slots) {
+    if (slotSpec.params === undefined) continue;
+    const slug = slotSpec.block_type.trim().toLowerCase();
+    const entries = Object.entries(slotSpec.params);
+    const nested = entries.some(([, v]) => typeof v === 'object' && v !== null && !Array.isArray(v));
+    if (nested) {
+      for (const [ch, map] of entries) {
+        if (typeof map !== 'object' || map === null) continue;
+        for (const [name, sent] of withDynaCabUnmute(slug, Object.entries(map as Record<string, unknown>)).entries) queries.push({ block: slug, name, channel: ch.trim().toUpperCase(), instance: slotSpec.instance, sent });
+      }
+    } else {
+      for (const [name, sent] of withDynaCabUnmute(slug, entries).entries) queries.push({ block: slug, name, instance: slotSpec.instance, sent });
+    }
+  }
+  if (queries.length === 0) return;
+  // get_params refuses past 100 queries; read in chunks (one bulk read per block per chunk).
+  const wrong: string[] = [];
+  let unread = 0;
+  for (let i = 0; i < queries.length; i += 100) {
+    const chunk = queries.slice(i, i + 100);
+    let res;
+    try {
+      res = await deps.readParams(ctx, chunk.map(({ sent: _s, ...q }) => q));
+    } catch {
+      unread += chunk.length;
+      continue;
+    }
+    st.frames += new Set(chunk.map((q) => `${q.block}#${q.instance ?? 1}`)).size;
+    const failed = new Set(res.failed_indices);
+    let r = 0;
+    chunk.forEach((q, j) => {
+      if (failed.has(j)) { unread++; return; }
+      const got = res.reads[r++];
+      if (got === undefined) { unread++; return; }
+      // A name the resolver accepted may be spelled differently from the
+      // label the unit reads back, so enums compare by ordinal.
+      let holds: boolean;
+      if (typeof q.sent === 'string' && deps.catalog.blocks[q.block]?.params[q.name]?.unit === 'enum') {
+        try {
+          holds = deps.catalog.encodeParamOrThrow(q.block, q.name, q.sent, deps.deviceLabel) === got.wire_value;
+        } catch {
+          holds = true;
+        }
+      } else {
+        holds = paramValueHolds(q.sent, got.display_value);
+      }
+      if (!holds) {
+        const where = `${q.block}${q.instance && q.instance > 1 ? ` ${q.instance}` : ''}.${q.channel ? `${q.channel}.` : ''}${q.name}`;
+        wrong.push(`${where} sent ${JSON.stringify(q.sent)}, reads ${JSON.stringify(got.display_value)}`);
+      }
+    });
+  }
+  if (wrong.length > 0) {
+    const msg = `${wrong.length} param(s) did not hold after the build: ${wrong.join('; ')}. Re-send them with set_params`;
+    push({ op: 'set_param', target: 'param read-back', acked: false, warning: `${msg}.` });
+    notes.push(msg);
+  } else {
+    notes.push(`params read back: ${queries.length - unread} of ${queries.length} hold${unread > 0 ? ` (${unread} could not be read)` : ''}`);
+  }
+}
+
 async function writeSlotParams(
   deps: BuildDeps,
   ctx: DispatchCtx,
@@ -530,6 +670,7 @@ async function writeSlotParams(
   push: (w: WriteResult) => void,
   overBudget: () => boolean,
   restoreChannel: (effectId: number) => number,
+  notes?: string[],
 ): Promise<void> {
   const { writer, codec, catalog, shape, deviceLabel, betaWarning: BETA } = deps;
   for (const slotSpec of spec.slots) {
@@ -567,7 +708,9 @@ async function writeSlotParams(
         selected = wireChannel;
         // Silence is not an ack: the channel select has no echo.
         push({ op: 'set_channel', target: `${slug} (channel ${upper})`, acked: false, unconfirmed: true, display_value: upper });
-        for (const [paramName, value] of Object.entries(paramMap as Record<string, number | string>)) {
+        const unmute = withDynaCabUnmute(slug, Object.entries(paramMap as Record<string, number | string>));
+        if (unmute.added) notes?.push(`${slug} channel ${upper}: the spec configures the second Dyna-Cab slot, so mute2 is set to "--" (unmuted)`);
+        for (const [paramName, value] of orderParamsForWrite(unmute.entries as Array<[string, number | string]>)) {
           try {
             const wire = catalog.encodeParamOrThrow(slug, paramName, value, deviceLabel);
             st.frames++;
@@ -589,7 +732,9 @@ async function writeSlotParams(
       }
       continue;
     }
-    for (const [paramName, value] of entries) {
+    const unmute = withDynaCabUnmute(slug, entries);
+    if (unmute.added) notes?.push(`${slug}: the spec configures the second Dyna-Cab slot, so mute2 is set to "--" (unmuted)`);
+    for (const [paramName, value] of orderParamsForWrite(unmute.entries)) {
       try {
         const wire = catalog.encodeParamOrThrow(slug, paramName, value as number | string, deviceLabel);
         st.frames++;
