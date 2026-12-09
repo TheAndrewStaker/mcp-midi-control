@@ -18,12 +18,11 @@
  * The GOOD news: a real, wire-confirmed DSP/CPU signal already exists on a
  * DIFFERENT, already-decoded opcode. The gen-3 family's `fn=0x01 sub=0x2E`
  * empty-target reply (the same frame that carries the live routing grid)
- * ALSO carries `cpu_percent` + stereo output meters in fixed low offsets
- * (`packages/fractal-midi/src/gen3/axe-fx-iii/liveMeters.ts`). That decode is
- * cross-validated (ForgeFX's independent FM3 hardware testing + our own FM9
- * capture behavioral oracle) but has never been read back against a live
- * front-panel DSP meter. THIS PROBE'S PRIMARY JOB is exactly that
- * confirmation: one read, compare the printed % against the front panel.
+ * ALSO carries the CPU load, a float32 percent at payload 0x0C of its
+ * preset-status stream (`packages/fractal-midi/src/gen3/axe-fx-iii/liveMeters.ts`).
+ * That decode matches every recorded panel reading (III 20.0 %, FM9, FM3) and
+ * ForgeFX's independent decode. THIS PROBE'S PRIMARY JOB is a confirming read:
+ * compare the printed % against the front panel.
  *
  * As a SECONDARY, clearly separate EXPERIMENTAL job, this probe also tries a
  * short list of standalone candidate function bytes that static analysis
@@ -135,7 +134,7 @@ async function main(): Promise<void> {
   const gridReq = buildRequestGridLayout(MODEL);
   console.error(`  → ${toHex(gridReq)}`);
   const gridFrames = await sendAndCollect(gridReq, 800);
-  let liveMeters: { cpu_percent?: number; output_left: number; output_right: number } | undefined;
+  let liveMeters: { cpu_percent?: number } | undefined;
   let primaryVerdict: string;
   if (gridFrames.length === 0) {
     primaryVerdict = 'NO RESPONSE to sub=0x2E empty-target query. (Some firmwares may need the grid read triggered by a placed preset; try again with a preset loaded.)';
@@ -143,13 +142,11 @@ async function main(): Promise<void> {
     try {
       const meters = parseGen3LiveMeters(gridFrames[0]);
       liveMeters = meters;
-      // The III's CPU decode was falsified on hardware (raw 80 against a 20.0 %
-      // panel), so the codec reports none. Print the raw byte: pairs of
-      // (raw, front-panel %) across presets are what pin the real law.
+      // CPU is the preset-status float32 at payload 0x0C (liveMeters.ts). Ask
+      // for the front-panel figure beside it to confirm the decode on the III.
       primaryVerdict =
-        `raw CPU byte f[37]=${gridFrames[0][37]}  output_left=${meters.output_left}  ` +
-        `output_right=${meters.output_right}. WRITE DOWN THE FRONT-PANEL CPU % NEXT TO THE RAW ` +
-        `BYTE, on a light preset and a heavy one: two pairs can pin the III's formula.`;
+        `cpu_percent=${meters.cpu_percent ?? 'none (no valid status payload)'}. WRITE DOWN THE ` +
+        `FRONT-PANEL CPU % next to it, on a light preset and a heavy one.`;
     } catch (err) {
       primaryVerdict = `Got ${gridFrames.length} frame(s) but failed to parse live meters: ${err instanceof Error ? err.message : String(err)}`;
     }

@@ -40,7 +40,7 @@ import {
   type Param,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import { mockConnect } from '@mcp-midi-control/core/midi/transport.js';
-import { makeGen3BroadcastMockResponder } from '@mcp-midi-control/fractal-gen3/parityMock.js';
+import { makeGen3BroadcastMockResponder, MOCK_CPU_PERCENT } from '@mcp-midi-control/fractal-gen3/parityMock.js';
 import { FM3_PARAMS_BY_FAMILY } from 'fractal-midi/gen3/fm3';
 import { FM9_PARAMS_BY_FAMILY } from 'fractal-midi/gen3/fm9';
 import {
@@ -1547,9 +1547,8 @@ async function liveGridChecks(): Promise<void> {
     check('FM9 get_preset fallback still polls placed blocks', snap.slots.length > 0, `slots=${snap.slots.length}`);
   }
 
-  // (b2) cpu_percent is withheld on EVERY gen-3 model (III falsified; FM9
-  //      58 % / 58.5 % against a panel 14.5 % / 14.7 % in issue #23; FM3 not
-  //      re-checkable by the maintainer). Output meters stay; a warning says why.
+  // (b2) cpu_percent is the preset-status float (payload 0x0C of the sub=0x2E
+  //      frame) on EVERY gen-3 model; no output meters are reported.
   for (const [label, desc, modelByte] of [
     ['Axe-Fx III', AXEFX3_DESCRIPTOR, 0x10],
     ['FM3', FM3_DESCRIPTOR, 0x11],
@@ -1558,9 +1557,10 @@ async function liveGridChecks(): Promise<void> {
     const conn = mockConnect({ responder: makeGen3BroadcastMockResponder({ modelByte, placedEffectIds: [58, 66, 70] }), ackLatencyMs: 1 });
     const ctx = { conn, descriptor: desc } as unknown as Parameters<NonNullable<DeviceDescriptor['reader']>['getParam']>[0];
     const snap = await desc.reader!.getPreset!(ctx);
-    const meters = (snap as { live_meters?: { cpu_percent?: number; output_left?: number } }).live_meters;
-    check(`${label} get_preset: live_meters returned without cpu_percent`, meters !== undefined && meters.cpu_percent === undefined && typeof meters.output_left === 'number', JSON.stringify(meters));
-    check(`${label} get_preset: a warning says why the CPU is missing`, (snap.read_warnings ?? []).some((w) => /NO cpu_percent/.test(w)), JSON.stringify(snap.read_warnings));
+    const meters = (snap as { live_meters?: Record<string, unknown> }).live_meters;
+    check(`${label} get_preset: live_meters.cpu_percent is the mock's status float`, meters?.cpu_percent === MOCK_CPU_PERCENT, JSON.stringify(meters));
+    check(`${label} get_preset: no output meters reported`, meters !== undefined && !('output_left' in meters) && !('output_right' in meters), JSON.stringify(meters));
+    check(`${label} get_preset: a warning explains cpu_percent`, (snap.read_warnings ?? []).some((w) => /cpu_percent \(42\.5%\)/.test(w)), JSON.stringify(snap.read_warnings));
   }
 
   // (c) amp type-knob applicability (adopted from ai-tone-assistant).

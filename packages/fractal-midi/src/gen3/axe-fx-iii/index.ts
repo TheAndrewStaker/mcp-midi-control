@@ -177,10 +177,10 @@ export {
 } from './gridLayout.js';
 export type { Gen3GridLayoutCell } from './gridLayout.js';
 
-// Live telemetry (CPU + stereo output meters) carried in the SAME fn=0x01
-// sub=0x2E frame as the routing grid. FM9-cross-validated; community beta.
-// See `liveMeters.ts` for the evidence chain and the omitted-input rationale.
-export { parseGen3LiveMeters } from './liveMeters.js';
+// CPU load (float32 percent in the preset-status payload) carried in the SAME
+// fn=0x01 sub=0x2E frame as the routing grid. See `liveMeters.ts` for the
+// evidence; community beta.
+export { parseGen3LiveMeters, parseGen3CpuPercent, unpackMsbSeptetStream, writeGen3StatusCpu } from './liveMeters.js';
 export type { Gen3LiveMeters } from './liveMeters.js';
 
 // Per-amp-model valid-DISTORT-param table (powers findCompatibleTypes for the

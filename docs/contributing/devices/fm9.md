@@ -42,7 +42,7 @@ could test here is already done. The remaining asks are narrow and specific.
 | `save_preset` | confirmed | Firmware 12.0: the save persisted the preset and scene names, checked by switching away and back (issue #23). Mind the Display Offset setting: a unit set to number presets from 1 shows location 495 as 496 |
 | `get_preset` live grid read | confirmed | Used as the read-back for every placement and cable in the firmware 12.0 session, and it matched the panel (issue #23). Its `route_flag` is a bitmask of source rows |
 | Block list in a stored `get_preset` | confirmed | Since 0.9.0 it names stored blocks from the grid. The firmware 12.0 session on 0.10.0 and 0.10.1 matched the grid exactly; the 0.8.0 phantom blocks are gone |
-| Live output meters inside `get_preset` | hardware-unverified | Decoded from the same grid frame, not yet front-panel confirmed. **No CPU figure** since 0.10.2, on the FM9 or any gen-3 model: the decode matched the panel on a full preset (35 %) but read 58 % against 14.5 % on an empty one and 58.5 % against 14.7 % with one block (issue #23), so it is wrong at light load and not reported |
+| CPU load inside `get_preset` | hardware-unverified | `live_meters.cpu_percent`, read from the preset-status float in the same grid frame. The decode matches every FM9 panel reading on record (14.5 % and 14.7 % at light load, 35 % on a built preset; issue #23), which the earlier one-byte decode got wrong at light load. No output-level meter is reported: the bytes once read as output meters were the CPU value's low bits |
 | Writes to a block that is not in the preset | warns, hardware-unverified | Since 0.9.1 `set_param` / `set_params` read the live grid once (cached 5 s) and attach a warning when the block is not placed, or is placed with no input cable. An Axe-Fx III acknowledges such a write and reads back the last value written (issue #35), so the ack alone cannot tell |
 | `export_preset` | hardware-unverified | Preset receive is confirmed on this device; the container is self-validating against the device's own CRC |
 | `import_preset` | not implemented (refuses) | The gen-3 writer has no byte-restore path yet; the unified verb returns a capability error rather than emitting an unverified push |
@@ -117,14 +117,12 @@ you had open, so store or abandon those first.
 
 Send back the JSON it writes, plus a note of anything the front panel did.
 
-### SESSION-3: Check the live output meters
-**Tier: SESSION | ~5 minutes | read-only in practice | unlocks: confidence in the output meter decode**
+### SESSION-3: Check the CPU figure
+**Tier: SESSION | ~5 minutes | read-only | unlocks: CPU decode confirmed on the FM9**
 
-While audio is playing, ask for the current preset with `get_preset` and glance
-at whether the reported left and right output levels track the FM9's output
-meters. CPU is no longer reported on any gen-3 model (see Support status), so there is
-nothing to compare there. The device INPUT meter is deliberately not surfaced;
-its offset is not portable across the gen-3 family, so do not expect one.
+Ask for the current preset with `get_preset` on three presets: an empty one, a
+light one (a few blocks) and a heavy one. For each, note `live_meters.cpu_percent`
+and the CPU figure on the FM9's front panel. They should agree within 0.1 %.
 
 ### PROBE-1: Run the read-back probe
 **Tier: PROBE | ~5 minutes | read-only | unlocks: read-path confirmation on your firmware**

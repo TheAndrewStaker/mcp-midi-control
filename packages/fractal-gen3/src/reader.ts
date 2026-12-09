@@ -1072,24 +1072,15 @@ export function makeReader(opts: {
           const gridFrame = await collectGridLayout(ctx, codec, deviceLabel, getResponseTimeoutMs);
           liveGrid = liveGridView(gridFrame, codec.modelByte);
           placedEffectIds = new Set(liveGrid.filter((c) => !c.is_shunt).map((c) => c.effect_id));
-          // The SAME sub=0x2E frame carries live CPU + output meters at fixed
-          // low offsets (before the grid region) — decode them for free, no extra
-          // round-trip. Best-effort: a malformed frame just omits meters.
+          // The SAME sub=0x2E frame opens with the preset-status payload, whose
+          // float32 at payload 0x0C is the CPU load: decode it for free, no extra
+          // round-trip. Best-effort: a frame without a valid status payload just
+          // omits meters (no figure beats a wrong one).
           try {
-            liveMeters = parseGen3LiveMeters(gridFrame);
+            const meters = parseGen3LiveMeters(gridFrame);
+            if (meters.cpu_percent !== undefined) liveMeters = meters;
           } catch {
             // meters absent; not worth a warning (the grid read still succeeded).
-          }
-          // CPU is withheld on EVERY gen-3 model (2026-12-09). The decode
-          // (one byte of this frame, 32 + raw/2, FM3-sourced) is falsified on
-          // the III (72 % vs a panel 20 %), contradicted on the FM9 at light
-          // load (58 % vs 14.5 %, 58.5 % vs 14.7 %; issue #23), and on the FM3
-          // rests on one owner's fitted calibration the maintainer cannot
-          // re-check. A wrong headroom figure is worse than none. The codec
-          // still decodes it; the server does not report it.
-          if (liveMeters?.cpu_percent !== undefined) {
-            const { cpu_percent: _withheld, ...rest } = liveMeters;
-            liveMeters = rest;
           }
           // The grid reply proves the device is answering, so a short scene query
           // won't pay a full timeout. (Skipped entirely when the grid read failed,
@@ -1214,13 +1205,11 @@ export function makeReader(opts: {
       }
       if (liveMeters !== undefined) {
         warnings.push(
-          'gen-3 live_meters: NO cpu_percent. The CPU decode is not reliable on any gen-3 model (it read ' +
-            '58.5 % against a panel 14.7 % on an FM9 and 72 % against 20 % on an Axe-Fx III), so read CPU on ' +
-            'the unit; do not estimate it. ' +
-            'output_left/right are momentary peaks at read time. ' +
-            'Decoded from the same sub=0x2E frame as live_grid (no extra round-trip). Evidence: the ' +
-            'output meters are FM9-behaviorally-confirmed (they vary across reads). The device input meter is not ' +
-            'surfaced (its offset is not portable across the gen-3 family).',
+          `gen-3 live_meters: cpu_percent (${liveMeters.cpu_percent}%) is the active preset's steady DSP ` +
+            'cost (the headroom answer), read from the preset-status float in the same sub=0x2E frame as ' +
+            'live_grid (no extra round-trip). Community beta: the decode matches every recorded panel ' +
+            'reading on the Axe-Fx III, FM3 and FM9; quote it as the device figure, rounded to 0.1 %. ' +
+            'No output-level meter is read here.',
         );
       }
       // VP4: scene names from the structure blob (channel/bypass per scene are

@@ -32,6 +32,7 @@ import {
   FN_BLOCK_BULK_READ,
   FN_MULTIPURPOSE_RESPONSE,
   AXE_FX_III_MODEL_ID,
+  writeGen3StatusCpu,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import { encode16to3, huffmanCompress, computeRawPatchCrc } from './presetHuffman.js';
 
@@ -76,6 +77,9 @@ function envelope(modelByte: number, fn: number, payload: readonly number[]): nu
   return [...body, fractalChecksum(body), SYSEX_END];
 }
 
+/** CPU load the mock's sub=0x2E preset-status payload reports, percent. */
+export const MOCK_CPU_PERCENT = 42.5;
+
 /** MSB-first bit writer into a 7-bit-packed stream (inverse of the grid reader). */
 function writeGridBits(region: number[], bit: number, value: number, n: number): void {
   for (let i = 0; i < n; i++) {
@@ -113,7 +117,11 @@ function buildGridLayoutResponse(
   const frame = [...header];
   while (frame.length < 362) frame.push(0x00); // pad to mido offset 361 (frame idx 362)
   frame.push(...region);
-  frame.push(frame.reduce((a, b) => a ^ b, 0) & 0x7f, SYSEX_END); // [checksum, F7] tail
+  frame.push(0x00, SYSEX_END);
+  // The preset-status payload at the front of the frame carries the CPU load
+  // (float32 at payload 0x0C), as on the device. 755 bytes -> 640-byte payload.
+  writeGen3StatusCpu(frame, MOCK_CPU_PERCENT);
+  frame[frame.length - 2] = fractalChecksum(frame.slice(0, -2)); // [checksum, F7] tail
   return frame;
 }
 
