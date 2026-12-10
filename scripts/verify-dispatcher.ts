@@ -1741,6 +1741,27 @@ await expectApplyPreflightWarns(
   'find_compatible_types',
 );
 
+// Issue #40: a Class-A amp has no Presence; the warning points at High Cut
+// (amp.pahicut) on the gen-3 units, where the panel shows it in that place.
+{
+  const { collectTypeKnobApplicabilityWarnings } = await import(
+    '@mcp-midi-control/core/protocol-generic/dispatcher/preset.js'
+  );
+  const fm9: typeof AXEFX3_DESCRIPTOR | undefined = AXEFX3_DESCRIPTOR;
+  const warn = (type: string) => fm9 === undefined ? undefined : collectTypeKnobApplicabilityWarnings(
+    { slots: [{ slot: 1, block_type: 'amp', params: { type, presence: 5 } }] } as Parameters<typeof collectTypeKnobApplicabilityWarnings>[0],
+    fm9,
+  ).find((e) => e.dropped_param === 'presence');
+  const classA = warn('Class-A 30W Brilliant');
+  if (classA?.info?.includes('amp.pahicut')) passed++;
+  else { failed++; console.error(`  ✗ Axe-Fx III Class-A presence warning points at amp.pahicut\n      got: ${JSON.stringify(classA)}`); }
+  const other = fm9 === undefined ? undefined : Object.values((fm9.blocks.amp.params.type.enum_values ?? {}) as Record<string, string>)
+    .find((t) => !/class-a/i.test(t) && warn(t) !== undefined);
+  const otherWarn = other === undefined ? undefined : warn(other);
+  if (otherWarn !== undefined && !otherWarn.info?.includes('pahicut')) passed++;
+  else { failed++; console.error(`  ✗ a non-Class-A presence warning carries no pahicut pointer\n      type ${other}: ${JSON.stringify(otherWarn)}`); }
+}
+
 // Positive case verified via findCompatibleTypes directly (calling
 // executeApplyPreset for a positive case would trigger an actual wire
 // write when AM4 is connected — not safe in a golden). The precheck
