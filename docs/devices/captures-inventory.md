@@ -37,7 +37,7 @@ material, file prefix `session-58-`):
 
 | File | Direction | Content |
 |---|---|---|
-| `session-58-direct-sync.syx` | both | Full AxeEdit-initiated sync. fn 0x08 â†’ fn 0x47 (SYSEX_GET_SYSINFO) â†’ fn 0x20 grid â†’ fn 0x0E SYSEX_QUERY_STATES (whole-preset block-state read: device emits one frame tiling into fixed 5-byte records, one per placed non-shunt block, field semantics hardware-pending; the atomic per-block read primitive is fn 0x1F SYSEX_GET_ALL_PARAMS, not fn 0x0E) â†’ fn 0x18 × 24 per-block modifier polls â†’ fn 0x15 × 768 preset names â†’ fn 0x12 × 1217 cab names. The 0x0E request payload is 11 chunks × 5 bytes per [`fractal-midi/docs/devices/axe-fx-ii/axeedit-opcode-table.md`](https://github.com/TheAndrewStaker/fractal-midi/blob/main/docs/devices/axe-fx-ii/axeedit-opcode-table.md). |
+| `session-58-direct-sync.syx` | both | Full AxeEdit-initiated sync. fn 0x08 â†’ fn 0x47 (SYSEX_GET_SYSINFO) â†’ fn 0x20 grid â†’ fn 0x0E SYSEX_QUERY_STATES (whole-preset block-state read: device emits one frame tiling into fixed 5-byte records, one per placed non-shunt block, field semantics hardware-pending; the atomic per-block read primitive is fn 0x1F SYSEX_GET_ALL_PARAMS, not fn 0x0E) â†’ fn 0x18 × 24 per-block modifier polls â†’ fn 0x15 × 768 preset names â†’ fn 0x12 × 1217 cab names. The 0x0E request payload is 11 chunks × 5 bytes per [`fractal-midi/docs/devices/axe-fx-ii/axeedit-opcode-table.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/axe-fx-ii/axeedit-opcode-table.md). |
 | `session-58-knob-turn.syx` | both | One AMP 1 knob nudged. Contains the 0x74/0x75/0x76 state-broadcast triple with 236 16-bit values (full AMP 1 state). Decoder ships at `scripts/_research/decode-axefx2-chunk.ts`. |
 | `session-58-grid-move.syx` | both | One block moved on the grid. State-broadcast triple for the moved block (140 values, target=Delay 1). |
 | `session-58-block-add.syx` | both | One block added. State-broadcast triple for the new block (9 values, Volume/Pan 1). |
@@ -118,7 +118,7 @@ No III *hardware* captures exist yet: everything III-side is byte-anchored from 
 v1.4 spec, the factory banks, Axe-Edit III binary mining, and public II-sourced
 SET captures. The III community RE work (Fractal Forum thread #159885, archived in
 the maintainer's private notes (gitignored), 1304 lines) is the primary external
-decode source. See [`fractal-midi/docs/devices/axe-fx-iii/preset-format-research.md`](https://github.com/TheAndrewStaker/fractal-midi/blob/main/docs/devices/axe-fx-iii/preset-format-research.md).
+decode source. See [`fractal-midi/docs/devices/axe-fx-iii/preset-format-research.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/axe-fx-iii/preset-format-research.md).
 
 **FM9 (FW 11.00, community captures 2026-06-03):**
 
@@ -202,7 +202,7 @@ instructions in [`packages/fractal-midi/docs/capture-guides/`](../../packages/fr
 
 | File | Content |
 |---|---|
-| `samples/factory/AM4-Factory-Presets-1p01.syx` | 104 factory presets × 4 messages each. Used as ground truth for AM4 preset-binary decode ([`fractal-midi/docs/devices/am4/preset-binary-format-research.md`](https://github.com/TheAndrewStaker/fractal-midi/blob/main/docs/devices/am4/preset-binary-format-research.md)). |
+| `samples/factory/AM4-Factory-Presets-1p01.syx` | 104 factory presets × 4 messages each. Used as ground truth for AM4 preset-binary decode ([`fractal-midi/docs/devices/am4/preset-binary-format-research.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/am4/preset-binary-format-research.md)). |
 | `samples/captured/A01-original.syx` + `A01-clean-{a,b}.syx` + `A01-gain-plus-1.syx` | Same preset slot (A01) at different states: controlled-diff captures showing what 1-byte changes look like in the preset binary. These are the closest analogue we have to the captures I almost asked for; for AM4 they unblocked the preset-binary decode. |
 | `session-59-am4-*.syx` | AM4-Edit sync flow: idle, preset switch, scene switch, block bypass, block type swap, param change. The AM4 analogue of session-58. |
 | `session-46-am4edit-*.syx` | AM4-Edit launch + reverb + firmware refresh captures. |
@@ -215,7 +215,7 @@ We have an existing Ghidra project alongside the editors with
 decode material:
 
 - **94-opcode SYSEX_* table** with internal enum values → wire byte
-  via the +1 offset ([`fractal-midi/docs/devices/axe-fx-ii/axeedit-opcode-table.md`](https://github.com/TheAndrewStaker/fractal-midi/blob/main/docs/devices/axe-fx-ii/axeedit-opcode-table.md)).
+  via the +1 offset ([`fractal-midi/docs/devices/axe-fx-ii/axeedit-opcode-table.md`](https://github.com/TheAndrewStaker/mcp-midi-control/blob/main/packages/fractal-midi/docs/devices/axe-fx-ii/axeedit-opcode-table.md)).
 - **Param symbol pool** (1,125 strings via the string-walk script
   `MineAxeEditIIParamResolver.java`).
 - **Direct paramIdâ†”name table** (1,113 entries via
