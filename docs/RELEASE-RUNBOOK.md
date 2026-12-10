@@ -151,6 +151,14 @@ it that way.
 - [ ] Follow up on the GitHub issues the release closes (owner-approved text).
 - [ ] Watch for install reports in the first days.
 
+**Clean-machine smoke test.** When the installer, `setup.cmd`, the bundled
+Node version or the config merge changed in this release, also test the ZIP
+on a Windows 11 machine with no Node or developer tools: extract (to a path
+with spaces too), run `setup.cmd`, check the `mcp-midi-control` entry in
+`claude_desktop_config.json`, relaunch Claude Desktop, list the MIDI ports,
+build one tone, then run `uninstall.cmd` and confirm only our entry is
+removed. If it fails, withdraw per Rollback below.
+
 **Rollback.** Never force-push `main` or `stable`, or move a tag. Ship a fix as the next
 patch. A broken npm version gets `npm deprecate fractal-midi@x.y.z "<why>"`,
 never `npm unpublish`.
