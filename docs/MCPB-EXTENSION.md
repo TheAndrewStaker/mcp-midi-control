@@ -50,7 +50,7 @@ bindings, smoke-boots the server, and packs the `.mcpb` (a zip with
 **Per-platform artifact.** `npm install` fetches the prebuilt bindings for the
 **build host's** platform/arch, so each `.mcpb` is correct for the host and is
 named accordingly (`…-darwin-arm64.mcpb`). Build the blind-user target on a
-`macos-14` (Apple Silicon) runner. The maintainer develops on Windows, so the
+`macos-15` (Apple Silicon) runner. The maintainer develops on Windows, so the
 darwin artifacts come from CI or a contributor's Mac.
 
 ## Validate and install (on a Mac)

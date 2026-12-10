@@ -31,6 +31,12 @@ on:
 permissions:
   contents: write  # required to create releases
 
+# One run per version: a hand-pushed tag and release-on-merge must not build
+# and publish the same release at the same time.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
