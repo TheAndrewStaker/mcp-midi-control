@@ -35,11 +35,14 @@ Mac's chip (Apple Silicon or Intel). Two things follow:
    and press Return:
 
    ```
-   git clone https://github.com/TheAndrewStaker/mcp-midi-control.git ~/mcp-midi-control
+   git clone --branch stable https://github.com/TheAndrewStaker/mcp-midi-control.git ~/mcp-midi-control
    ```
 
    (If Terminal offers to install developer tools the first time you use `git`,
    click Install, let it finish, then run the line again.)
+
+   `stable` is always the latest release. The `main` branch also carries
+   changes that have not been released yet.
 
 4. **Run setup.** Paste these lines, pressing Return after each:
 
@@ -108,9 +111,14 @@ how it goes). Two things to know:
 
 ```
 cd ~/mcp-midi-control
+git fetch origin
+git checkout stable
 git pull
 npm run setup-mac
 ```
+
+(`git checkout stable` matters only once, for an install made before
+December 2026 that followed `main`. After that it is harmless.)
 
 Then fully quit and reopen Claude Desktop.
 
