@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Feature PRs target the current release/x.y.z branch; the release PR
+    # targets main (docs/RELEASE-RUNBOOK.md).
+    branches: [main, 'release/**']
 
 jobs:
   preflight:

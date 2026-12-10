@@ -358,6 +358,14 @@ release / changelog entry. The 0.1.0 history was collapsed to a single orphan
 commit for the public launch; do NOT re-orphan on later releases, just append
 one squashed release commit each time (parent = the prior release).
 
+**How (since 0.10.3), full steps in [`docs/RELEASE-RUNBOOK.md`](docs/RELEASE-RUNBOOK.md):**
+work lands on `release/x.y.z` (cut from `main`); open feature PRs against that
+branch, never against `main`. The release PR `release/x.y.z` -> `main` is
+titled `x.y.z: <summary>` and carries `npm run release:bump -- x.y.z` plus the
+`CHANGELOG.md` entry. The maintainer's only step is **Squash and merge**;
+`release-on-merge.yml` then tags, releases and publishes `fractal-midi` to npm
+(trusted publishing). Do not push `main` or tags, and do not run `npm publish`.
+
 **`fractal-midi`'s version tracks the product release.** It is bumped to the
 same `x.y.z` in the SAME release commit as the product (so every remote commit
 maps 1:1 to a version across the whole repo, including the codec package), and

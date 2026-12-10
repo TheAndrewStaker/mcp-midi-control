@@ -8,9 +8,13 @@ commit per release on top of the previous release commit, carrying the version
 bump, an annotated `v<x.y.z>` tag, one `CHANGELOG.md` entry, the GitHub release
 the tag push triggers, and the `fractal-midi` npm publish at the same version.
 
-> The assistant never pushes `main` and never publishes. It prepares the
-> release commit, the tag and a push checklist; the maintainer runs the push
-> and the publish.
+> **How a release flows (since 0.10.3).** Each cycle's work lands on a
+> `release/x.y.z` branch cut from `main`; feature PRs target that branch.
+> The assistant prepares the release PR (`release/x.y.z` -> `main`) with the
+> bump, the changelog and the gate results. The maintainer presses
+> **Squash and merge**. `.github/workflows/release-on-merge.yml` then tags,
+> releases and publishes to npm. Nobody pushes `main` or a tag by hand, and
+> nobody runs `npm publish`.
 
 ---
 
@@ -71,71 +75,79 @@ Then exercise each new behaviour once through the real MCP tools in a session
 (the shipped path), against the front panel. Use scratch locations only, and
 never save over a preset that is not yours to replace.
 
-## 3. Release prep (on the development branch)
+## 3. Release prep (on the release branch)
 
-- [ ] Bump `version` in the root and every workspace `package.json`
-      (including `packages/fractal-midi`) to the release version.
-- [ ] Rename `[Unreleased]` in `CHANGELOG.md` to `[x.y.z] - YYYY-MM-DD`. The
-      tag workflow copies this section into the GitHub release, matching the
-      heading exactly.
-- [ ] `npm run preflight` again after the bump.
-- [ ] Rebuild and re-verify both artifacts from this exact tree
-      (`build:installer` + `verify-release-zip`, `build:mcpb` +
-      `verify-mcpb-bundle`). Artifacts built before the last code change do
-      not count.
+- [ ] `npm run release:bump -- x.y.z` moves the root, every workspace
+      `package.json` (including `packages/fractal-midi`) and the lock file to
+      the release version. Only entries at the current version move.
+- [ ] Add `## [x.y.z] - YYYY-MM-DD` to `CHANGELOG.md`, above the previous
+      release. The release notes are copied from this section, matching the
+      heading exactly; `release:bump` and the workflow both refuse without it.
+- [ ] `npm run preflight` again after the bump, and the section 1 gates that
+      are not in preflight (strict primitives, strict RE ledger,
+      `test:release-extras`, `build:mcpb` + `verify-mcpb-bundle`). The
+      workflow only re-runs preflight and the ZIP check.
+- [ ] Push the branch: `release-bundle.yml` builds and verifies the Windows
+      ZIP on a clean runner before anything is tagged.
 
-## 4. Squash and tag (local)
+## 4. The release PR
 
-- [ ] Back up the pre-squash history on a branch named
-      `backup/pre-<x.y.z>-squash`. Never push it.
-- [ ] Create one commit on `main`, parent = the previous release commit,
-      whose tree is byte-identical to the verified development tip. Verify
-      with `git diff <dev tip> main` (empty).
-- [ ] Annotated tag: `git tag -a v<x.y.z> -m "<x.y.z>: <summary>"` on that
-      commit.
-- [ ] Write the push checklist for the maintainer: the commit, its parent,
-      the tag, the gates that ran and their results, what was NOT run, and the
-      known issues for the release notes.
+- [ ] Open the PR `release/x.y.z` -> `main`, titled **`x.y.z: <summary>`**.
+      The squash commit's subject comes from this title, and the workflow
+      only releases a commit whose subject starts with the `package.json`
+      version followed by a colon.
+- [ ] PR body: what ships, the gates run and their results, what was NOT run
+      (hardware not connected), and known issues.
+- [ ] The repo's squash setting must be "Pull request title and description"
+      (Settings > General > Pull Requests). With the default, a PR holding a
+      single commit takes that commit's message as the subject instead.
 
-## 5. Push and publish (maintainer)
+## 5. Merge (maintainer) and what happens next
 
-```
-git push origin main
-git push origin v<x.y.z>
-cd packages/fractal-midi && npm publish
-```
+The maintainer presses **Squash and merge**. That puts one commit on `main`
+whose parent is the previous release commit, and `release-on-merge.yml`
+runs:
 
-The tag push runs `.github/workflows/release.yml`: it checks the tag against
-`package.json`, runs preflight, builds and verifies the ZIP, and creates the
-GitHub release with the versioned and stable-named Windows ZIPs, the SHA256
-and the CHANGELOG section. Watch it to the end. macOS and Linux users install
-from `main`, so the branch push matters as much as the tag.
+1. **check**: is the subject `x.y.z: ...` with `x.y.z` = `package.json`;
+   does `CHANGELOG.md` have the entry; is `fractal-midi` at the same version.
+2. **release** (`release.yml` on that commit, Windows): preflight, the ZIP
+   build and its hermetic check, **then** the annotated tag `vx.y.z` (as
+   github-actions[bot]), then the GitHub release with both ZIPs, the SHA256
+   and the changelog section. A failure before the tag leaves no tag.
+3. **npm**: publishes `packages/fractal-midi` through npm trusted publishing
+   (no token, provenance attached). Skips when the version is already on npm.
+
+About 15 to 20 minutes in all. Watch it on the Actions tab.
+
+**One-time setup** (done once, not per release): on npmjs.com, fractal-midi >
+Settings > Trusted Publisher > GitHub Actions: `TheAndrewStaker` /
+`mcp-midi-control` / `release-on-merge.yml`. npm accepts it only because
+`packages/fractal-midi/package.json` `repository.url` names this repo; keep
+it that way.
+
+**When something fails**
+
+- Fix the cause on main through a normal PR only if code is wrong; for a
+  flaky runner, use **Re-run failed jobs**. Re-runs are safe: a tag that
+  already exists on the same commit is reused, an existing GitHub release
+  gets its assets replaced, and a version already on npm is skipped.
+- **Run workflow** on the `release-on-merge` Actions page retries the version
+  in `package.json` at the tip of `main`.
+- npm by hand, if trusted publishing fails: in a worktree at the tag,
+  `npm ci`, `npm run build -w fractal-midi`, `npm login`, then
+  `npm publish` in `packages/fractal-midi` (on Windows PowerShell use
+  `npm.cmd`).
+- A tag pushed by hand still runs `release.yml` on its own.
 
 ## 6. After the release
 
 - [ ] Confirm the release page, the download, and `npm view fractal-midi
       version`.
+- [ ] Cut the next branch: `release/x.y.(z+1)` from the new `main`, and
+      point open PRs at it.
 - [ ] Follow up on the GitHub issues the release closes (owner-approved text).
 - [ ] Watch for install reports in the first days.
 
-## Clean-machine smoke test
-
-When the installer, `setup.cmd`, the bundled Node version or the config merge
-changes, also test the ZIP on a Windows 11 machine with no Node or developer
-tools: extract (to a path with spaces too), run `setup.cmd`, check the
-`mcp-midi-control` entry in `claude_desktop_config.json`, relaunch Claude
-Desktop, list the MIDI ports, build one tone, then run `uninstall.cmd` and
-confirm only our entry is removed.
-
-## Rollback
-
-If a release ships with a critical bug:
-
-1. Mark the GitHub release as a draft or withdrawn, which removes the
-   download link.
-2. Say so wherever the release was announced. Do not update silently.
-3. Fix, and run this runbook for the next patch version.
-4. Do not delete the tag. It is history; mark the release "(withdrawn)".
-
-If the installer damages a user's environment, pull the release immediately,
-publish manual clean-up steps, and file a post-mortem before the next release.
+**Rollback.** Never force-push `main` or move a tag. Ship a fix as the next
+patch. A broken npm version gets `npm deprecate fractal-midi@x.y.z "<why>"`,
+never `npm unpublish`.

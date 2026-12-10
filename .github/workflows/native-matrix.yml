@@ -20,7 +20,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
   workflow_dispatch:
 
 jobs:
@@ -32,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14       # Apple Silicon (darwin-arm64) — the blind-user .mcpb target
+          - os: macos-15       # Apple Silicon (darwin-arm64) — the blind-user .mcpb target. macos-14 was retired 2026-11-02 (every run cancelled: "configuration not supported"). Pinned, not macos-latest, so an image change is a deliberate edit
             label: macos-arm64
           - os: ubuntu-latest  # linux-x64
             label: linux-x64

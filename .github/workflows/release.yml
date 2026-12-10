@@ -9,13 +9,24 @@ on:
   push:
     tags:
       - 'v*'
-  # release-on-merge.yml calls this after it creates the tag: a tag pushed with
-  # the workflow's own token does not fire the push trigger above.
+  # release-on-merge.yml calls this for a release commit on main. It passes
+  # the commit (`ref`) and asks for the tag to be created (`create_tag`) only
+  # after preflight and the ZIP check pass, so a failed release never leaves a
+  # public tag without a release. (A tag pushed with the workflow's own token
+  # would not fire the push trigger above anyway.)
   workflow_call:
     inputs:
       tag:
         required: true
         type: string
+      ref:
+        required: false
+        type: string
+        default: ''
+      create_tag:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write  # required to create releases
@@ -28,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.ref || inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -142,6 +153,20 @@ jobs:
           $full | Out-File -FilePath $notesFile -Encoding utf8
           "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      - name: Create the annotated tag (release-on-merge only, after every check passed)
+        if: ${{ inputs.create_tag }}
+        shell: bash
+        run: |
+          tag="${{ inputs.tag }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists on origin (a re-run); not re-creating it."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "${tag#v}" HEAD
+          git push origin "refs/tags/$tag"
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -157,4 +182,12 @@ jobs:
           # every alpha released fine but the first stable tag failed.
           $ghArgs = @($tag, $versioned, $stable, '--title', $tag, '--notes-file', $notesFile)
           if ($tag -match '-(alpha|beta|rc)') { $ghArgs += '--prerelease' }
-          gh release create @ghArgs
+          # A re-run after a partial failure: the release already exists, so
+          # replace its assets instead of failing on "already exists".
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $versioned $stable --clobber
+            gh release edit $tag --notes-file $notesFile
+          } else {
+            gh release create @ghArgs
+          }

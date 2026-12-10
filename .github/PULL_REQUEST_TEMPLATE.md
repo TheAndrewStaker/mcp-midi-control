@@ -1,3 +1,5 @@
+<!-- Target the current release/x.y.z branch, not main. main only takes release PRs (see CONTRIBUTING.md, "Which branch to target"). -->
+
 ## Summary
 
 <!-- One or two sentences. What changes, why? -->
