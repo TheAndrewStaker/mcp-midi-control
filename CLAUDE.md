@@ -348,23 +348,23 @@ Semantic versioning. Pre-1.0 (current line):
   change. After 1.0.0, standard semver resumes: a major bump (`2.0.0`) is
   reserved for breaking changes.
 
-**One squashed commit per release.** Each release is a single commit on top of
-the previous release commit, with development work squashed in at release time
-so there is no progress-noise in history. Every release commit carries, 1:1:
-the version bump, its annotated `v<x.y.z>` tag, one matching `CHANGELOG.md`
-entry, and the GitHub release that the tag push triggers. The result is a clean
-chain where every commit is meaningful and maps to exactly one version / tag /
-release / changelog entry. The 0.1.0 history was collapsed to a single orphan
-commit for the public launch; do NOT re-orphan on later releases, just append
-one squashed release commit each time (parent = the prior release).
+**One squashed commit per PR; one release commit per version.** Every PR is
+squash-merged into `main` as one commit titled by its PR, so `main` carries no
+work-in-progress noise. A release is its own small PR titled
+`x.y.z: <summary>` that carries `npm run release:bump -- x.y.z` and the
+`CHANGELOG.md` entry. Each version maps 1:1 to that release commit, its
+annotated `v<x.y.z>` tag, its `CHANGELOG.md` entry and its GitHub release;
+`git log v<prev>..v<x.y.z>` lists what went into it. (Until 0.10.2 `main` held
+exactly one squashed commit per release; that rule was dropped on 2026-12-09
+because it forced a force-push of `main` every release. Never rewrite `main`
+history now.)
 
-**How (since 0.10.3), full steps in [`docs/RELEASE-RUNBOOK.md`](docs/RELEASE-RUNBOOK.md):**
-work lands on `release/x.y.z` (cut from `main`); open feature PRs against that
-branch, never against `main`. The release PR `release/x.y.z` -> `main` is
-titled `x.y.z: <summary>` and carries `npm run release:bump -- x.y.z` plus the
-`CHANGELOG.md` entry. The maintainer's only step is **Squash and merge**;
-`release-on-merge.yml` then tags, releases and publishes `fractal-midi` to npm
-(trusted publishing). Do not push `main` or tags, and do not run `npm publish`.
+**How, full steps in [`docs/RELEASE-RUNBOOK.md`](docs/RELEASE-RUNBOOK.md):** the
+maintainer's only step is **Squash and merge** on the release PR;
+`release-on-merge.yml` then runs preflight and the ZIP check, tags, creates the
+GitHub release, publishes `fractal-midi` to npm (trusted publishing) and moves
+the `stable` branch (what Mac installs clone) to the new release. Do not push
+`main`, tags or `stable`, and do not run `npm publish`.
 
 **`fractal-midi`'s version tracks the product release.** It is bumped to the
 same `x.y.z` in the SAME release commit as the product (so every remote commit

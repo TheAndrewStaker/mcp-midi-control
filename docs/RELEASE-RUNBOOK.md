@@ -3,18 +3,18 @@
 End-to-end checklist for cutting a release. Walk it top to bottom. Each step
 names what "done" looks like and what has gone wrong before.
 
-The release model (see `CLAUDE.md`, "Versioning and releases"): one squashed
-commit per release on top of the previous release commit, carrying the version
-bump, an annotated `v<x.y.z>` tag, one `CHANGELOG.md` entry, the GitHub release
-the tag push triggers, and the `fractal-midi` npm publish at the same version.
+The release model (see `CLAUDE.md`, "Versioning and releases"): every PR is one
+squashed commit on `main`; each version is one release commit carrying the
+version bump and its `CHANGELOG.md` entry, plus an annotated `v<x.y.z>` tag, the
+GitHub release, the `fractal-midi` npm publish at the same version, and the
+`stable` branch moved to it.
 
-> **How a release flows (since 0.10.3).** Each cycle's work lands on a
-> `release/x.y.z` branch cut from `main`; feature PRs target that branch.
-> The assistant prepares the release PR (`release/x.y.z` -> `main`) with the
+> **How a release flows (since 0.10.3).** Feature PRs squash-merge into
+> `main` as usual. The assistant prepares a release PR into `main` with the
 > bump, the changelog and the gate results. The maintainer presses
 > **Squash and merge**. `.github/workflows/release-on-merge.yml` then tags,
-> releases and publishes to npm. Nobody pushes `main` or a tag by hand, and
-> nobody runs `npm publish`.
+> releases, publishes to npm and moves `stable`. Nobody pushes `main`, a tag
+> or `stable` by hand, and nobody runs `npm publish`.
 
 ---
 
@@ -75,7 +75,7 @@ Then exercise each new behaviour once through the real MCP tools in a session
 (the shipped path), against the front panel. Use scratch locations only, and
 never save over a preset that is not yours to replace.
 
-## 3. Release prep (on the release branch)
+## 3. Release prep (on a release branch off `main`)
 
 - [ ] `npm run release:bump -- x.y.z` moves the root, every workspace
       `package.json` (including `packages/fractal-midi`) and the lock file to
@@ -87,12 +87,13 @@ never save over a preset that is not yours to replace.
       are not in preflight (strict primitives, strict RE ledger,
       `test:release-extras`, `build:mcpb` + `verify-mcpb-bundle`). The
       workflow only re-runs preflight and the ZIP check.
-- [ ] Push the branch: `release-bundle.yml` builds and verifies the Windows
-      ZIP on a clean runner before anything is tagged.
+- [ ] Push the branch as `release/x.y.z`: `release-bundle.yml` builds and
+      verifies the Windows ZIP on a clean runner before anything is tagged.
 
 ## 4. The release PR
 
-- [ ] Open the PR `release/x.y.z` -> `main`, titled **`x.y.z: <summary>`**.
+- [ ] Open the PR `release/x.y.z` -> `main` (only the bump and the changelog;
+      the work itself is already on `main`), titled **`x.y.z: <summary>`**.
       The squash commit's subject comes from this title. The workflow decides
       "release" from the version (a `package.json` version with no tag yet),
       and warns when the title does not match it.
@@ -104,9 +105,8 @@ never save over a preset that is not yours to replace.
 
 ## 5. Merge (maintainer) and what happens next
 
-The maintainer presses **Squash and merge**. That puts one commit on `main`
-whose parent is the previous release commit, and `release-on-merge.yml`
-runs:
+The maintainer presses **Squash and merge**. That puts the release commit on
+`main`, and `release-on-merge.yml` runs:
 
 1. **check**: does the `package.json` version `x.y.z` lack a tag (a new
    release) or carry one on this same commit (a re-run); does `CHANGELOG.md`
@@ -118,6 +118,9 @@ runs:
    and the changelog section. A failure before the tag leaves no tag.
 3. **npm**: publishes `packages/fractal-midi` through npm trusted publishing
    (no token, provenance attached). Skips when the version is already on npm.
+4. **stable**: fast-forwards the `stable` branch to the newest release tag.
+   Mac installs clone `stable` (`docs/INSTALL-MAC.md`), so they never get
+   unreleased work from `main`.
 
 About 15 to 20 minutes in all. Watch it on the Actions tab.
 
@@ -145,11 +148,9 @@ it that way.
 
 - [ ] Confirm the release page, the download, and `npm view fractal-midi
       version`.
-- [ ] Cut the next branch: `release/x.y.(z+1)` from the new `main`, and
-      point open PRs at it.
 - [ ] Follow up on the GitHub issues the release closes (owner-approved text).
 - [ ] Watch for install reports in the first days.
 
-**Rollback.** Never force-push `main` or move a tag. Ship a fix as the next
+**Rollback.** Never force-push `main` or `stable`, or move a tag. Ship a fix as the next
 patch. A broken npm version gets `npm deprecate fractal-midi@x.y.z "<why>"`,
 never `npm unpublish`.

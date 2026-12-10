@@ -82,14 +82,6 @@ section above for the workflow.
 | Add a new tool to the unified surface | `packages/core/src/protocol-generic/tools/*.ts` | this repo |
 | Add a new param to a device's catalog | `src/<device>/params.ts` in `fractal-midi`, then `npm pack` + reinstall | `fractal-midi` |
 
-## Which branch to target
-
-Open your PR against the current **`release/x.y.z`** branch (the highest
-version listed under the repository's branches), not `main`. `main` only
-receives one squashed commit per release, made from that branch when the
-release ships. If you are unsure which branch is current, open it against
-`main` and the maintainer will retarget it.
-
 ## What to run before opening a PR
 
 | Command | When to run | Requires |

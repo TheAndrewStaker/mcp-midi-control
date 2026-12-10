@@ -14,6 +14,8 @@ name: release-on-merge
 #                GitHub release. A failure before the tag leaves no tag.
 #   3. npm       publish packages/fractal-midi at the same version through npm
 #                trusted publishing (OIDC, no token). Skips if already on npm.
+#   4. stable    fast-forward the `stable` branch to the newest release tag
+#                (runs on every push to main, so it also catches up by itself).
 #
 # Re-runs are safe: a tag that already exists on THIS commit with no GitHub
 # release (or no npm package) carries on from there. To retry by hand, use
@@ -142,3 +144,38 @@ jobs:
           cd packages/fractal-midi
           npm publish
           echo "Published fractal-midi@$version (with provenance)."
+
+  stable:
+    # Keep the `stable` branch on the newest release. Mac installs clone it
+    # (docs/INSTALL-MAC.md), so they never pick up unreleased work from main.
+    # Runs on every push to main (so it also creates `stable` the first time)
+    # and after a release; never after a failed one. Fast-forward only.
+    needs: [check, release]
+    if: >-
+      always() && needs.check.result == 'success' &&
+      needs.release.result != 'failure' && needs.release.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Move stable to the newest release tag
+        run: |
+          git fetch --force --tags origin
+          latest=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD)
+          target=$(git rev-parse "$latest^{commit}")
+          current=$(git ls-remote origin refs/heads/stable | cut -f1)
+          if [[ "$current" == "$target" ]]; then
+            echo "stable is already at $latest."
+            exit 0
+          fi
+          if [[ -n "$current" ]] && ! git merge-base --is-ancestor "$current" "$target"; then
+            echo "::error::stable ($current) is not behind $latest ($target); not moving it. Fix by hand."
+            exit 1
+          fi
+          git push origin "$target:refs/heads/stable"
+          echo "stable -> $latest ($target)"
