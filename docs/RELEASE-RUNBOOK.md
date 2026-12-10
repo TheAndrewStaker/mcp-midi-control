@@ -93,9 +93,9 @@ never save over a preset that is not yours to replace.
 ## 4. The release PR
 
 - [ ] Open the PR `release/x.y.z` -> `main`, titled **`x.y.z: <summary>`**.
-      The squash commit's subject comes from this title, and the workflow
-      only releases a commit whose subject starts with the `package.json`
-      version followed by a colon.
+      The squash commit's subject comes from this title. The workflow decides
+      "release" from the version (a `package.json` version with no tag yet),
+      and warns when the title does not match it.
 - [ ] PR body: what ships, the gates run and their results, what was NOT run
       (hardware not connected), and known issues.
 - [ ] The repo's squash setting must be "Pull request title and description"
@@ -108,8 +108,10 @@ The maintainer presses **Squash and merge**. That puts one commit on `main`
 whose parent is the previous release commit, and `release-on-merge.yml`
 runs:
 
-1. **check**: is the subject `x.y.z: ...` with `x.y.z` = `package.json`;
-   does `CHANGELOG.md` have the entry; is `fractal-midi` at the same version.
+1. **check**: does the `package.json` version `x.y.z` lack a tag (a new
+   release) or carry one on this same commit (a re-run); does `CHANGELOG.md`
+   have the entry; is `fractal-midi` at the same version. Any other push to
+   `main` does nothing.
 2. **release** (`release.yml` on that commit, Windows): preflight, the ZIP
    build and its hermetic check, **then** the annotated tag `vx.y.z` (as
    github-actions[bot]), then the GitHub release with both ZIPs, the SHA256

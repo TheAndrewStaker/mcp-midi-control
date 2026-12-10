@@ -3,8 +3,9 @@ name: release-on-merge
 # Cuts a release when a release commit lands on main, so the maintainer's
 # whole part is "Squash and merge" on the release PR (docs/RELEASE-RUNBOOK.md).
 #
-# A release commit is one whose subject starts with "<x.y.z>:" where x.y.z is
-# the version in package.json. Every other push to main does nothing here.
+# A release commit is one that moves package.json to a version with no tag
+# yet (its title should read "<x.y.z>: ..."; a mismatch only warns). Every
+# other push to main does nothing here.
 #
 # Order, each step only if the one before passed:
 #   1. check     is this a release, and what state is it in (see below)
@@ -52,13 +53,18 @@ jobs:
           subject=$(git log -1 --format=%s)
           sha=$(git rev-parse HEAD)
           tag="v$version"
-          if [[ "${{ github.event_name }}" != "workflow_dispatch" && "$subject" != "$version:"* ]]; then
-            if [[ "$subject" =~ ^[0-9]+\.[0-9]+\.[0-9]+: ]]; then
-              echo "::warning::'$subject' looks like a release commit but package.json is at $version. Nothing was released. Run npm run release:bump on the release branch."
-            else
-              echo "Not a release commit. Nothing to do."
+          # A release is detected by its VERSION, not by the commit title: the
+          # version in package.json has no tag yet (or its tag sits on this very
+          # commit, a re-run). A commit that did not bump the version finds its
+          # tag on an older commit and does nothing, whatever its title says.
+          if tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
+            if [[ "$tagged" != "$sha" ]]; then
+              echo "$tag is already released (on $tagged). Not a release commit; nothing to do."
+              exit 0
             fi
-            exit 0
+          fi
+          if [[ "$subject" != "$version:"* ]]; then
+            echo "::warning::Releasing $version, but the commit title does not start with '$version:' ('$subject'). Set the repo's squash default to the PR title."
           fi
           fm=$(node -p "require('./packages/fractal-midi/package.json').version")
           if [[ "$fm" != "$version" ]]; then
@@ -68,12 +74,6 @@ jobs:
           if ! grep -qF "## [$version]" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no '## [$version]' entry."
             exit 1
-          fi
-          if tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
-            if [[ "$tagged" != "$sha" ]]; then
-              echo "::error::$tag already exists on another commit ($tagged). Bump to a new version."
-              exit 1
-            fi
           fi
           release=true
           if gh release view "$tag" >/dev/null 2>&1; then
