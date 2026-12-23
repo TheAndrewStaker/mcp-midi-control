@@ -358,6 +358,9 @@ release / changelog entry. The 0.1.0 history was collapsed to a single orphan
 commit for the public launch; do NOT re-orphan on later releases, just append
 one squashed release commit each time (parent = the prior release).
 
+**Unreleased work stays on a branch.** Mac installs clone `main`, so `main` only
+moves at a release, and a release waits for the maintainer's word.
+
 **`fractal-midi`'s version tracks the product release.** It is bumped to the
 same `x.y.z` in the SAME release commit as the product (so every remote commit
 maps 1:1 to a version across the whole repo, including the codec package), and
