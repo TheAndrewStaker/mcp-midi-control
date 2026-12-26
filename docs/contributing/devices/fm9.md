@@ -124,6 +124,24 @@ Ask for the current preset with `get_preset` on three presets: an empty one, a
 light one (a few blocks) and a heavy one. For each, note `live_meters.cpu_percent`
 and the CPU figure on the FM9's front panel. They should agree within 0.1 %.
 
+### SESSION-4: Compare the two preset-build speeds
+
+**Tier: SESSION | ~10 minutes | replaces the working buffer, never saves | unlocks: the faster preset build confirmed on hardware**
+
+**hardware-unverified.** `apply_preset` sends grid cells and cables in paced
+groups and reads the grid back, instead of waiting after every write. This has
+only run on a simulator, so the question is whether the FM9 keeps up. The same
+code runs on the FM3 and Axe-Fx III.
+
+1. Load a preset you do not mind losing the edits of. Nothing here saves.
+2. Ask Claude to build a five-block preset with four different scenes, without
+   saving it. Play each scene, and send the whole `apply_preset` receipt.
+3. Set the environment variable `MCP_GEN3_BUILD_PACING` to `per-write` for the
+   server, restart it, and repeat step 2 with the same request.
+
+The receipt carries the build time, and says "one at a time" if the unit lost a
+write and the server had to send it again. Both are useful results.
+
 ### PROBE-1: Run the read-back probe
 **Tier: PROBE | ~5 minutes | read-only | unlocks: read-path confirmation on your firmware**
 

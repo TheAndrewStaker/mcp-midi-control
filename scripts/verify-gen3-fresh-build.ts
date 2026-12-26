@@ -414,5 +414,58 @@ console.log('13. issue #40: param write order, read-back, Dyna-Cab mic 2, routab
   check('executor: a build that does not hold is not saved', !sim.sent.some((x) => x.bytes[6] === 0x26));
 }
 
+console.log('14. paced batches: refusals, lost writes and late answers are still caught');
+{
+  // Each case is one independent sim, so they run side by side.
+  const chain: PresetSpec = {
+    name: 'Batch',
+    slots: [
+      { slot: { row: 3, col: 2 }, block_type: 'drive' }, { slot: { row: 3, col: 3 }, block_type: 'amp' },
+      { slot: { row: 3, col: 4 }, block_type: 'delay' }, { slot: { row: 3, col: 6 }, block_type: 'reverb' },
+    ],
+  };
+  const scened: PresetSpec = { ...chain, scenes: [{ scene: 2, channels: { amp: 'B' }, bypassed: { drive: true } }] };
+  const run = async (faults: Parameters<typeof createGen3Sim>[0]['faults'], spec = chain, more: Partial<Parameters<typeof createGen3Sim>[0]> = {}) => {
+    const sim = createGen3Sim({ modelByte: FM9, rows: 6, cols: 14, faults, ...more });
+    const r = await fm9.writer.applyPreset!(sim.ctx, spec, more.presetNumber, more.presetNumber !== undefined ? { save: true } : undefined);
+    return { sim, r, all: JSON.stringify(r), inserts: sim.sent.filter((s) => s.bytes[5] === 0x01 && s.bytes[6] === 0x32).length };
+  };
+  const [clean, dsp, late, once, cable, fast, stray, silent, byp, chanOnce, chanDead, rt, held] = await Promise.all([
+    run({}),
+    run({ reject: [{ what: 'insert', id: EID.reverb, code: 0x0c }] }, chain, { latencyMs: 45, presetNumber: 7 }),
+    run({ reject: [{ what: 'insert', id: EID.output, code: 0x0c }], rejectDelayMs: 25 }, chain, { latencyMs: 45 }),
+    run({ reject: [{ what: 'insert', id: EID.amp, code: 0x0d, times: 1 }] }, chain, { latencyMs: 45 }),
+    run({ reject: [{ what: 'cable', to: '3,4', code: 0x0a }] }, chain, { latencyMs: 45 }),
+    run({ minGridEditGapMs: 70 }),
+    run({ dropSelects: 1 }),
+    run({ silentGrid: true, reject: [{ what: 'insert', id: EID.reverb, code: 0x0c }] }),
+    run({ reject: [{ what: 'bypass', id: EID.drive, code: 0x07 }] }, scened, { latencyMs: 45 }),
+    run({ reject: [{ what: 'channel', id: EID.amp, code: 0x0d, times: 1 }] }, scened, { latencyMs: 45 }),
+    run({ ignoreChannelOf: EID.amp }, { slots: [{ slot: { row: 3, col: 2 }, block_type: 'amp', params: { B: { drive: 8 } } as never }] }),
+    run({}, scened, { latencyMs: 45 }),
+    run({ reject: [{ what: 'insert', id: EID.delay, code: 0x0c, applied: true }] }),
+  ]);
+  check('clean build: ok, one insert per cell, nothing sent again', clean.r.ok && clean.inserts === 7 && !/one at a time/.test(clean.all), `${clean.inserts} | ${clean.r.warning}`);
+  check('a 45 ms round trip: ok, nothing sent again', rt.r.ok && !/one at a time/.test(rt.all), rt.r.warning);
+  check('refused insert (DSP overload): NOT ok, names the cell and the code, NOT saved', !dsp.r.ok && dsp.r.saved === false && /rejected placing reverb at r3c6.*0x0c/.test(dsp.r.failed_step?.error ?? ''), dsp.r.failed_step?.error);
+  check('refusal of the LAST insert, 70 ms after it: still caught and named', !late.r.ok && /rejected placing .*r3c7.*0x0c/.test(late.r.failed_step?.error ?? ''), late.r.failed_step?.error);
+  check('an insert refused once lands on the second try: ok, and the receipt says so', once.r.ok && /1 of 7 cells did not take the paced pass/.test(once.r.warning ?? ''), once.r.warning);
+  check('a refusal the read-back cannot place (every cell holds): still NOT ok', !held.r.ok && /rejected 1 of the cell writes/.test(held.r.failed_step?.error ?? ''), held.r.failed_step?.error);
+  check('refused cable: NOT ok, names the cable', !cable.r.ok && /rejected the cable r3c3->r3c4/.test(cable.r.failed_step?.error ?? ''), cable.r.failed_step?.error);
+  check('a unit that loses writes closer than 70 ms: recovered one at a time, ok', fast.r.ok && /cells did not take the paced pass/.test(fast.r.warning ?? '') && /cables did not take the paced pass/.test(fast.r.warning ?? ''), fast.r.warning);
+  check('a lost cell select: the stray block is cleared and placed where planned', stray.r.ok && stray.sim.grid.get('3,1')?.id === EID.input && !stray.sim.grid.has('1,1'), `${stray.r.warning} ${[...stray.sim.grid.keys()].join(' ')}`);
+  check('silent grid read: one-at-a-time path, the refusal is still named', !silent.r.ok && /rejected placing reverb/.test(silent.r.failed_step?.error ?? ''), silent.r.failed_step?.error);
+  check('refused scene bypass: NOT ok, names scene and block', !byp.r.ok && /scene 2 drive/.test(byp.r.failed_step?.description ?? '') && /rejected the bypass/.test(byp.r.failed_step?.error ?? ''), byp.all);
+  check('a scene channel refused once: sent again, ok, and the receipt says so', chanOnce.r.ok && chanOnce.sim.scenes[1].get(EID.amp)?.channel === 1 && /scene 2: a paced/.test(chanOnce.r.warning ?? ''), chanOnce.r.warning);
+  check('a channel select that did not land: NOT ok and its params are never written to the wrong channel', !chanDead.r.ok && /still reports channel A/.test(chanDead.all) && !chanDead.sim.sent.some((s) => s.bytes[5] === 0x01 && (s.bytes[6] === 0x09 || s.bytes[6] === 0x52)), chanDead.r.failed_step?.error);
+
+  process.env.MCP_GEN3_BUILD_PACING = 'per-write';
+  const [slow, slowRej] = await Promise.all([run({}, scened, { latencyMs: 45 }), run({ reject: [{ what: 'insert', id: EID.reverb, code: 0x0c }] })]);
+  delete process.env.MCP_GEN3_BUILD_PACING;
+  const gaps = (x: typeof slow): number => { const c = x.sim.sent.filter((s) => s.bytes[5] === 0x01 && s.bytes[6] === 0x35); return Math.min(...c.slice(1).map((s, i) => s.t - c[i].t)); };
+  check('MCP_GEN3_BUILD_PACING=per-write restores the 80 ms wait after every write', slow.r.ok && gaps(slow) >= 78 && !slowRej.r.ok, String(gaps(slow)));
+  check(`same spec, same 45 ms round trip: paced (${rt.r.duration_ms} ms) beats per-write (${slow.r.duration_ms} ms)`, rt.r.duration_ms! < slow.r.duration_ms! - 300);
+}
+
 console.log(`\n${ok} ok, ${fail} fail.`);
 process.exit(fail === 0 ? 0 : 1);
