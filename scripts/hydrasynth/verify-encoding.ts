@@ -76,6 +76,8 @@ function imageWord(name: string, input: number | string, byte: number): number {
 // commit 7b8df27), whose author checked it on a Desktop with firmware 2.2.0.
 const SLOT_GOLDENS: ReadonlyArray<readonly [string, number | string, number, number]> = [
   ['arpenable', 1, 7299, 1],
+  // 0x3A 0x28: the CSV source calls this run lfo3 a second time.
+  ['lfo4step1', 64, 7464, 8192],
   ['arpdivision', '1/16', 7299, 132],
   ['arpswing', 63, 7299, 319],
   ['arpgate', 53, 7299, 437],

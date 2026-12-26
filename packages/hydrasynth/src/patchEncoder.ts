@@ -211,6 +211,24 @@ export interface PatchOffsetSpec {
  * also reading the bpm-sync byte.
  */
 /**
+ * Step values for LFO 1-5. Steps 1-8 sit in the LFO's own block (38 bytes per
+ * LFO); steps 9-64 sit in a later extension (112 bytes per LFO), which the
+ * device only reads when the ETCD magic bytes are present.
+ */
+function lfoStepPatchOffsets(): PatchOffsetSpec[] {
+  const out: PatchOffsetSpec[] = [];
+  for (let lfo = 1; lfo <= 5; lfo++) {
+    for (let step = 1; step <= 64; step++) {
+      const byte = step <= 8
+        ? 640 + (lfo - 1) * 38 + (step - 1) * 2
+        : 1770 + (lfo - 1) * 112 + (step - 9) * 2;
+      out.push({ name: `lfo${lfo}step${step}`, byte, enc: 'u16le', label: `LFO ${lfo} Step ${step}` });
+    }
+  }
+  return out;
+}
+
+/**
  * MOD MATRIX (32 rows) + MACRO (8 x 8 destinations) route regions.
  * Offsets from SysexPatchFormat.txt; encodings + the linear-index /
  * category value spaces established by the 1024-image flash-corpus
@@ -579,9 +597,7 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   // Session 49: founder hit "errors setting lfo 2, this is a must-have,
   // they should have access to all". 38-byte stride from lfo1.
   // Spec confirms: lfo2 wave at 656, lfo3 at 694, lfo4 at 732, lfo5 at 770.
-  // Per-LFO step arrays (16 or 64 entries depending on wave) are
-  // documented in spec at offsets 1770/1882/.../2338 — NOT added here
-  // (large param count; founder didn't ask for them).
+  // Step values live in two runs per LFO; see `lfoStepPatchOffsets()`.
   { name: 'lfo2wave',           byte: 656, enc: 'u8',    label: 'LFO 2 Wave' },
   { name: 'lfo2ratesyncoff',    byte: 658, enc: 'u16le', label: 'LFO 2 Rate (collapsed slot)' },
   { name: 'lfo2ratesyncon',     byte: 658, enc: 'u16le', label: 'LFO 2 Rate (collapsed slot, sync-on)' },
@@ -644,6 +660,25 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'lfo5steps',          byte: 786, enc: 'u8',    label: 'LFO 5 Steps' },
   { name: 'lfo5smooth',         byte: 788, enc: 'u8',    label: 'LFO 5 Smooth' },
   { name: 'lfo5oneshot',        byte: 790, enc: 'u8',    label: 'LFO 5 One Shot' },
+
+  // -------- LFO step values (bytes 640-806 and 1770-2328) --------
+  ...lfoStepPatchOffsets(),
+
+  // -------- Arpeggiator (bytes 810-832) --------
+  // Offsets from Edisyn's patch layout. The factory INIT buffer holds a legal
+  // value at every one: division 1/16, swing 50, gate 50, octave 1, phrase 1.
+  { name: 'arpdivision',        byte: 810, enc: 'u8',    label: 'Arp Division' },
+  { name: 'arpswing',           byte: 812, enc: 'u8',    label: 'Arp Swing' },
+  { name: 'arpgate',            byte: 814, enc: 'u8',    label: 'Arp Gate' },
+  { name: 'arpoctmode',         byte: 816, enc: 'u8',    label: 'Arp Octave Mode' },
+  { name: 'arpoctave',          byte: 818, enc: 'u8',    label: 'Arp Octave' },
+  { name: 'arpmode',            byte: 820, enc: 'u8',    label: 'Arp Mode' },
+  { name: 'arplength',          byte: 822, enc: 'u8',    label: 'Arp Length' },
+  { name: 'arptaptrig',         byte: 824, enc: 'u8',    label: 'Arp Tap Trig' },
+  { name: 'arpphrase',          byte: 826, enc: 'u8',    label: 'Arp Phrase' },
+  { name: 'arpratchet',         byte: 828, enc: 'u8',    label: 'Arp Ratchet' },
+  { name: 'arpchance',          byte: 830, enc: 'u8',    label: 'Arp Chance' },
+  { name: 'arpenable',          byte: 832, enc: 'u8',    label: 'Arp Enable' },
 
   // -------- Mod matrix + macro routes (bytes 838-1605) --------
   ...matrixPatchOffsets(),

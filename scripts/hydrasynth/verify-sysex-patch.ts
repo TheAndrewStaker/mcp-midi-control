@@ -44,7 +44,10 @@ import {
   splitIntoChunks,
   concatChunks,
   unmappedPatchOffsets,
+  resolveApplyPatchValue,
 } from '@mcp-midi-control/hydrasynth/patchEncoder.js';
+import { INIT_PATCH_BUFFER } from '@mcp-midi-control/hydrasynth/initPatchBuffer.js';
+import { findHydraNrpn } from '@mcp-midi-control/hydrasynth/nrpn.js';
 
 interface Case {
   label: string;
@@ -688,6 +691,60 @@ check('spec trace: byte 8 (Category) of Sawpressive = 13 (0x0D)', () => {
   // shows 0x0D = 13 in chunk 0 byte 8.
   return SAWPRESSIVE_FIRST_48_BYTES[8] === 13 ? true : 'mismatch';
 });
+
+// ---------------------------------------------------------------------------
+// Arpeggiator, LFO steps and free delay time.
+// ---------------------------------------------------------------------------
+
+const writeOne = (name: string, value: number | string): Uint8Array =>
+  encodePatch(new Map([[name, resolveApplyPatchValue(findHydraNrpn(name)!, value).wire]]));
+
+for (const [name, value, byte, want] of [
+  ['arpdivision', '1/8', 810, 3],
+  ['arpswing', 62, 812, 62],
+  ['arpgate', 75, 814, 75],
+  ['arpoctmode', 'Alt', 816, 3],
+  ['arpoctave', 3, 818, 3],
+  ['arpmode', 'Up/Down', 820, 2],
+  ['arplength', 16, 822, 16],
+  ['arptaptrig', 1, 824, 1],
+  ['arpphrase', 12, 826, 12],
+  ['arpratchet', 8, 828, 8],
+  ['arpchance', 90, 830, 90],
+  ['arpenable', 1, 832, 1],
+  // Steps store display -64..64 as 0..1024; 9 and up live in the later block.
+  ['lfo1step1', -64, 640, 0],
+  ['lfo1step8', 64, 654, 1024],
+  ['lfo1step9', 0, 1770, 512],
+  ['lfo1step64', 32, 1880, 768],
+  ['lfo2step1', 32, 678, 768],
+  ['lfo5step8', 32, 806, 768],
+  ['lfo5step64', 32, 2328, 768],
+  // 424 = 250 ms was read off a Hydrasynth screen by the hydrasynth-editor project.
+  ['delaytimesyncoff', 250, 372, 424],
+  ['delaytimesyncoff', '1.77s', 372, 875],
+  ['delaytimesyncoff', '1ms', 372, 0],
+  ['delaytimesyncoff', '3s', 372, 1024],
+] as const) {
+  check(`apply_patch: ${name}=${value} writes ${want} at byte ${byte}`, () => {
+    const buf = writeOne(name, value);
+    const got = buf[byte]! | (buf[byte + 1]! << 8);
+    return got === want ? true : `got ${got}`;
+  });
+}
+
+check('factory INIT holds a legal value at every arp offset', () => {
+  const want = { arpdivision: 4, arpswing: 50, arpgate: 50, arpoctmode: 0, arpoctave: 1, arpmode: 0, arplength: 0, arptaptrig: 0, arpphrase: 1, arpratchet: 0, arpchance: 0, arpenable: 0 };
+  const bad = Object.entries(want).filter(([n, v]) => readPatchValue(INIT_PATCH_BUFFER, findPatchOffset(n)!) !== v);
+  return bad.length === 0 ? true : `mismatch: ${bad.map(([n]) => n).join(', ')}`;
+});
+
+for (const [name, value] of [['arpswing', 90], ['arpoctave', 0], ['arpchance', 300], ['arpenable', 2]] as const) {
+  check(`apply_patch refuses ${name}=${value}`, () => {
+    try { writeOne(name, value); } catch { return true; }
+    return 'accepted';
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Runner.

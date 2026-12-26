@@ -29,7 +29,8 @@ import {
   readStoredPatch,
 } from '@mcp-midi-control/hydrasynth/patchRead.js';
 import { INIT_PATCH_BUFFER } from '@mcp-midi-control/hydrasynth/initPatchBuffer.js';
-import { PATCH_BUFFER_SIZE } from '@mcp-midi-control/hydrasynth/patchEncoder.js';
+import { PATCH_BUFFER_SIZE, encodePatch } from '@mcp-midi-control/hydrasynth/patchEncoder.js';
+import { reader } from '@mcp-midi-control/hydrasynth/descriptor/reader.js';
 import type { MidiConnection } from '@mcp-midi-control/core/midi/transport.js';
 
 // ---------------------------------------------------------------------------
@@ -273,6 +274,18 @@ check('readStoredPatch: 22 chunks reassemble byte-identical, frames kept', async
   }
   if (rebuilt.length !== PATCH_BUFFER_SIZE) return `rebuilt ${rebuilt.length} bytes from frames`;
   return true;
+});
+
+check('get_preset: lists only the LFO steps a Step wave plays, and the arp', async () => {
+  const buf = encodePatch(new Map([['lfo1wave', 10], ['lfo1steps', 4], ['lfo1step2', 6144], ['lfo2steps', 8], ['arpmode', 2]]),
+    { base: new Uint8Array(INIT_PATCH_BUFFER) });
+  const { conn } = fakeDevice({ patchBuffer: buf });
+  const snap = await reader.getPreset!({ conn } as never, { location: 'A001' });
+  const params = Object.assign({}, ...(snap.slots ?? []).map((slot) => slot.params)) as Record<string, unknown>;
+  const steps = Object.keys(params).filter((n) => /^lfo\dstep\d+$/.test(n)).join(',');
+  if (steps !== 'lfo1step1,lfo1step2,lfo1step3,lfo1step4') return `steps listed: ${steps}`;
+  if (params.lfo1step2 !== 32) return `lfo1step2 read ${String(params.lfo1step2)}`;
+  return params.arpmode === 'Up/Down' ? true : `arpmode read ${String(params.arpmode)}`;
 });
 
 check('mid-transfer death: throws AND still sends the footer (soft-mutex release)', async () => {

@@ -69,6 +69,9 @@ const MODULE_PREFIXES: readonly string[] = [
   'amp', 'arp', 'voice', 'vibrato', 'macro', 'ribbon', 'glide',
 ];
 
+/** `lfoNwave` value that plays the LFO's own step values. */
+const LFO_WAVE_STEP = 10;
+
 function moduleFor(paramName: string): string {
   for (const p of MODULE_PREFIXES) {
     if (paramName.startsWith(p)) return p;
@@ -240,10 +243,20 @@ export const reader: DeviceReader = {
       if (mm) return (wireValues.get(`macro${mm[1]}target${mm[3]}`) ?? 0) === 0;
       return false;
     };
+    // Same for LFO step values: only the steps a "Step" wave plays are signal,
+    // and 5 LFOs x 64 steps would add 320 params to every stored read.
+    const isUnplayedStep = (name: string): boolean => {
+      const m = /^(lfo\d)step(\d+)$/.exec(name);
+      if (!m) return false;
+      return (
+        wireValues.get(`${m[1]}wave`) !== LFO_WAVE_STEP ||
+        Number(m[2]) > (wireValues.get(`${m[1]}steps`) ?? 0)
+      );
+    };
     const byModule = new Map<string, Record<string, number | string>>();
     let fxParamsSeen = false;
     for (const [name, wire] of wireValues) {
-      if (isInactiveRouteField(name)) continue;
+      if (isInactiveRouteField(name) || isUnplayedStep(name)) continue;
       const mod = moduleFor(name);
       let bucket = byModule.get(mod);
       if (bucket === undefined) {
