@@ -23,7 +23,13 @@
  *     (axefx-sysex-maps III TOPOLOGY: faster deletes drop), and re-read the
  *     grid to prove it is empty (ToneCommand issue #250 saw an FM9 fw 11 go
  *     silent after a per-cell clear and re-lay, so the receipt says so).
- *  5. Place every planned cell, cable every planned pair, write params. An
+ *  5. Place every planned cell, cable every planned pair, write params.
+ *     Cells and cables go out PACED with one rejection listener over the whole
+ *     batch, then the live grid is read: whatever is missing is sent again one
+ *     write at a time with its own rejection window, so a refusal still names
+ *     its cell. A unit that does not answer the grid read, or
+ *     MCP_GEN3_BUILD_PACING=per-write, gets the one-at-a-time path throughout.
+ *     Scene channel / bypass writes work the same way against the status read. An
  *     insert answered with 0x64 code 0 or 2 is ambiguous (axefx-sysex-maps:
  *     the III's place ack carries 00 placed / 02 no-op), so the read-back
  *     judges it; a shunt answered 2 retries with the next index.
@@ -59,11 +65,12 @@ import type { ModernCatalog } from './catalog.js';
 import type { WriterShape } from './writer.js';
 import { injectGen3CabPolish } from './cabPolish.js';
 import { planGen3Build, SHUNT_EFFECT_ID_BASE, type BuildPlan, type PlannedCell } from './buildPlan.js';
-import { readActiveScene, readLiveGrid, readStatus } from './liveGrid.js';
+import { readActiveScene, readLiveGrid, readStatus, type LiveBlockState, type LiveCell } from './liveGrid.js';
 import { loadPresetDumpVerified } from './presetDumpLoad.js';
 import type { ParsedPresetDump } from './presetDump.js';
 import { EMPTY_PRESET_TEMPLATES, loadEmptyPresetTemplate } from './emptyPresetTemplates.js';
 import { describePlannedCell as describeCell, judgeBuild, readBackGrid } from './buildVerify.js';
+import { isAmbiguousCode, openRejectionBatch, type Rejection } from './buildBatch.js';
 
 // Kept importable from here for existing callers.
 export { compareGridWithPlan, chainFromLiveGrid, verifyGen3Chain } from './buildVerify.js';
@@ -74,6 +81,19 @@ export const CABLE_WINDOW_MS = 80;
 export const SCENE_WRITE_WINDOW_MS = 60;
 /** Select -> insert gap (writer.setBlock uses the same). */
 export const SELECT_GAP_MS = 15;
+/**
+ * Paced-batch gaps. No unit has been timed at these rates by us: the only
+ * published figure is 40 ms per cell edit (see CLEAR_GAP_MS), so inserts keep
+ * it. A write lost to pacing shows in the read-back and is sent again slowly.
+ */
+export const BATCH_PLACE_GAP_MS = 40;
+export const BATCH_WRITE_GAP_MS = 20;
+/** Channel select ahead of params: rejection window, then a status read confirms the channel. */
+export const CHANNEL_SELECT_WINDOW_MS = 60;
+/** How long a channel select may take to show in the status read before it counts as not landed. */
+export const CHANNEL_SELECT_SETTLE_MS = 190;
+/** MCP_GEN3_BUILD_PACING=per-write: wait out a rejection window after every write (the pre-batch behaviour). */
+const perWritePacing = (): boolean => process.env.MCP_GEN3_BUILD_PACING === 'per-write';
 /** Per-cell clear pacing (axefx-sysex-maps TOPOLOGY, III fw 32.02: >= 40 ms per delete or they drop). */
 export const CLEAR_GAP_MS = 40;
 /** Name a saved build gets when neither the spec nor the loaded preset names it. */
@@ -192,10 +212,6 @@ interface BuildState {
   startedMs: number;
   frames: number;
 }
-
-type Rejection = { resultCode: number; description?: string };
-/** 0x64 code 0 / 2 on a build write: ambiguous (placed / no-op acks), the read-back judges. */
-const isAmbiguousCode = (r: Rejection): boolean => r.resultCode === 0 || r.resultCode === 2;
 
 /** Run a gen-3 grid apply_preset. Never throws for a device-side failure. */
 export async function runGen3Build(
@@ -357,6 +373,7 @@ async function realizeTargetLive(
   // 4. Clear.
   const tpl = deps.loadTemplate ? deps.loadTemplate(codec.modelByte) : EMPTY_PRESET_TEMPLATES[codec.modelByte] ? loadEmptyPresetTemplate(codec.modelByte).dump : undefined;
   let cleared = false;
+  let gridAnswers = false;
   if (tpl) {
     const evidence = EMPTY_PRESET_TEMPLATES[codec.modelByte]?.evidence ?? 'unverified';
     const r = await loadPresetDumpVerified(ctx.conn, codec.modelByte, tpl, { deviceLabel, ...(deps.sleep ? { sleep: deps.sleep } : {}) });
@@ -390,13 +407,21 @@ async function realizeTargetLive(
       push({ op: 'set_block', target: 'clear', acked: false, warning: after === undefined ? `${deviceLabel} did not answer the grid read after clearing.` : `${after.length} cell(s) are still occupied after clearing (${after.slice(0, 4).map((c) => `r${c.row}c${c.col}`).join(', ')}). Nothing was placed.` });
       return { aborted: 'could not clear the edit buffer.' };
     }
+    gridAnswers = true;
     notes.push(`cleared ${order.length} cell(s) one by one, right column first (ToneCommand issue #250 saw an FM9 fw 11 go silent after a per-cell clear and re-lay: check the unit passes audio)`);
+  }
+
+  // The paced batches are judged by the live grid read, so prove it answers first.
+  let batched = !perWritePacing();
+  if (batched && !gridAnswers) {
+    batched = (await readLiveGrid(ctx, codec.modelByte, timeout)) !== undefined;
+    st.frames++;
+    if (!batched) notes.push('the live grid read did not answer, so every cell and cable waited out its own rejection window');
   }
 
   // 5a. Place cells, left to right.
   const shuntIdx = new Set(plan.cells.filter((c) => c.kind === 'shunt').map((c) => c.effectId - SHUNT_EFFECT_ID_BASE));
-  for (const c of [...plan.cells].sort((a, b) => a.col - b.col || a.row - b.row)) {
-    if (overBudget()) break;
+  const placeOne = async (c: PlannedCell): Promise<WriteResult> => {
     let rej: Rejection | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
       send(codec.buildSelectCell({ row: c.row, col: c.col, rows: grid.rows }));
@@ -410,19 +435,109 @@ async function realizeTargetLive(
       notes.push(`shunt index ${c.effectId - SHUNT_EFFECT_ID_BASE} at r${c.row}c${c.col} answered "no-op", retried as ${next}`);
       c.effectId = SHUNT_EFFECT_ID_BASE + next;
     }
-    push(rej && !isAmbiguousCode(rej)
+    return rej && !isAmbiguousCode(rej)
       ? { op: 'set_block', target: describeCell(c), acked: false, warning: `${deviceLabel} rejected placing ${describeCell(c)}: ${deps.formatErrorCode(rej)}` }
-      : { op: 'set_block', target: describeCell(c), acked: false, unconfirmed: true, display_value: c.block ?? 'shunt' });
+      : placedUnconfirmed(c);
+  };
+  const placedUnconfirmed = (c: PlannedCell): WriteResult => ({ op: 'set_block', target: describeCell(c), acked: false, unconfirmed: true, display_value: c.block ?? 'shunt' });
+  /** Refusals no missing write accounts for: the unit said no to something the read-back shows as fine. */
+  const pushUnplaced = (op: 'set_block' | 'routing', what: string, hard: Rejection[], resent: number): void => {
+    if (hard.length <= resent) return;
+    push({ op, target: what, acked: false, warning: `${deviceLabel} rejected ${hard.length} of the ${what} writes (${[...new Set(hard.map(deps.formatErrorCode))].join(', ')}) but the grid read-back shows only ${resent} missing, so which one it refused is unknown` });
+  };
+  const cells = [...plan.cells].sort((a, b) => a.col - b.col || a.row - b.row);
+  if (!batched) {
+    for (const c of cells) {
+      if (overBudget()) break;
+      push(await placeOne(c));
+    }
+  } else {
+    const sent: PlannedCell[] = [];
+    const batch = openRejectionBatch(ctx, codec, [0x01]);
+    let live: LiveCell[] | undefined;
+    try {
+      for (const c of cells) {
+        if (overBudget()) break;
+        send(codec.buildSelectCell({ row: c.row, col: c.col, rows: grid.rows }));
+        await sleep(SELECT_GAP_MS);
+        send(codec.buildSetGridCell({ row: c.row, col: c.col, blockId: c.effectId, rows: grid.rows }));
+        await sleep(BATCH_PLACE_GAP_MS);
+        sent.push(c);
+      }
+      await sleep(PLACE_WINDOW_MS - BATCH_PLACE_GAP_MS); // the last insert gets its full window
+      live = await readLiveGrid(ctx, codec.modelByte, timeout);
+      st.frames++;
+    } finally {
+      batch.close();
+    }
+    const holds = (c: PlannedCell, l: LiveCell): boolean => l.row === c.row && l.col === c.col
+      && (c.kind === 'shunt' ? l.isShunt : !l.isShunt && l.effectId === c.effectId);
+    // No read-back after all: nothing is known to be missing, and the final verify decides.
+    const missing = live === undefined ? [] : sent.filter((c) => !live.some((l) => holds(c, l)));
+    const strays = live === undefined || st.budgetExceeded ? [] : live.filter((l) => !sent.some((c) => holds(c, l)));
+    pushUnplaced('set_block', 'cell', batch.hard(), missing.length);
+    if (missing.length + strays.length > 0) {
+      notes.push(`${missing.length} of ${sent.length} cells did not take the paced pass${strays.length ? ` and ${strays.length} landed in the wrong cell` : ''}, so they were placed again one at a time`);
+    }
+    // A block already on the grid ignores a second insert, so a stray goes first.
+    for (const l of strays.sort((a, b) => b.col - a.col || b.row - a.row)) {
+      if (overBudget()) break;
+      send(codec.buildSelectCell({ row: l.row, col: l.col, rows: grid.rows }));
+      await sleep(CLEAR_GAP_MS);
+      await watch(codec.buildSetGridCell({ row: l.row, col: l.col, blockId: 0, rows: grid.rows }), CLEAR_GAP_MS);
+    }
+    for (const c of sent) {
+      if (!missing.includes(c)) { push(placedUnconfirmed(c)); continue; }
+      if (overBudget()) break;
+      push(await placeOne(c));
+    }
   }
   markDirty(connectionLabel);
+
   // 5b. Cables.
-  for (const cab of plan.cables) {
-    if (overBudget()) break;
-    const t = `r${cab.from.row}c${cab.from.col}->r${cab.to.row}c${cab.to.col}`;
-    const rej = await watch(codec.buildSetGridRouting({ srcRow: cab.from.row, srcCol: cab.from.col, destRow: cab.to.row, rows: grid.rows, op: ROUTING_OP_CONNECT }), CABLE_WINDOW_MS);
-    push(rej && !isAmbiguousCode(rej)
+  type Cable = BuildPlan['cables'][number];
+  const cableName = (cab: Cable): string => `r${cab.from.row}c${cab.from.col}->r${cab.to.row}c${cab.to.col}`;
+  const cableFrame = (cab: Cable): number[] => codec.buildSetGridRouting({ srcRow: cab.from.row, srcCol: cab.from.col, destRow: cab.to.row, rows: grid.rows, op: ROUTING_OP_CONNECT });
+  const cableOne = async (cab: Cable): Promise<WriteResult> => {
+    const t = cableName(cab);
+    const rej = await watch(cableFrame(cab), CABLE_WINDOW_MS);
+    return rej && !isAmbiguousCode(rej)
       ? { op: 'routing', target: t, acked: false, warning: `${deviceLabel} rejected the cable ${t}: ${deps.formatErrorCode(rej)}` }
-      : { op: 'routing', target: t, acked: false, unconfirmed: true });
+      : { op: 'routing', target: t, acked: false, unconfirmed: true };
+  };
+  if (!batched) {
+    for (const cab of plan.cables) {
+      if (overBudget()) break;
+      push(await cableOne(cab));
+    }
+  } else if (plan.cables.length > 0 && !st.budgetExceeded) {
+    const sent: Cable[] = [];
+    const batch = openRejectionBatch(ctx, codec, [0x01]);
+    let live: LiveCell[] | undefined;
+    try {
+      for (const cab of plan.cables) {
+        if (overBudget()) break;
+        send(cableFrame(cab));
+        await sleep(BATCH_WRITE_GAP_MS);
+        sent.push(cab);
+      }
+      await sleep(CABLE_WINDOW_MS - BATCH_WRITE_GAP_MS);
+      live = await readLiveGrid(ctx, codec.modelByte, timeout);
+      st.frames++;
+    } finally {
+      batch.close();
+    }
+    const missing = live === undefined ? [] : sent.filter((cab) => {
+      const mask = live.find((l) => l.row === cab.to.row && l.col === cab.to.col)?.inputMask ?? 0;
+      return (mask & (1 << (cab.from.row - 1))) === 0;
+    });
+    pushUnplaced('routing', 'cable', batch.hard(), missing.length);
+    if (missing.length > 0) notes.push(`${missing.length} of ${sent.length} cables did not take the paced pass, so they were sent again one at a time`);
+    for (const cab of sent) {
+      if (!missing.includes(cab)) { push({ op: 'routing', target: cableName(cab), acked: false, unconfirmed: true }); continue; }
+      if (overBudget()) break;
+      push(await cableOne(cab));
+    }
   }
 
   // 5c. Params. Channel-nested params select channels on the ACTIVE scene;
@@ -433,7 +548,7 @@ async function realizeTargetLive(
     active = (await readActiveScene(ctx, codec, timeout)) ?? 1;
     st.frames++;
   }
-  await writeSlotParams(deps, ctx, spec, st, push, overBudget, (effectId) => plan.scenes[active - 1]?.blocks.find((b) => b.effectId === effectId)?.channel ?? 0, notes);
+  await writeSlotParams(deps, ctx, spec, st, push, overBudget, sleep, (effectId) => plan.scenes[active - 1]?.blocks.find((b) => b.effectId === effectId)?.channel ?? 0, notes);
   if (!st.budgetExceeded) await verifySlotParams(deps, ctx, spec, st, push, notes);
 
   // 6. Scenes. A default build reads the active scene once and walks every
@@ -471,7 +586,8 @@ async function realizeTargetLive(
 /** Walk every planned scene: select, read status, write the differences, re-read. */
 async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, st: BuildState, h: RealizeHelpers): Promise<void> {
   const { writer, codec, shape, deviceLabel, connectionLabel } = deps;
-  const { push, overBudget, watch } = h;
+  const { push, overBudget, send, watch, sleep, notes } = h;
+  const resentScenes: number[] = [];
   const timeout = deps.getResponseTimeoutMs;
   const chName = (i: number): string => shape.channel_names[i] ?? String(i);
   for (const sc of plan.scenes) {
@@ -488,36 +604,50 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
       push({ op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, warning: `${deviceLabel} did not answer the status read on scene ${sc.scene}; its channel/bypass were not written.` });
       continue;
     }
-    let wrote = 0;
+    const ops: Array<{ op: 'set_channel' | 'set_bypass'; what: string; id: string; frame: number[] }> = [];
     for (const b of sc.blocks) {
       const live = status.find((e) => e.effectId === b.effectId);
-      if (!live) {
-        // Not in the status read. Placement is judged by the verify step, but
-        // the scene's engaged state would go unchecked, so an Input/Output
-        // left bypassed could leave the scene silent under ok:true. Send the
-        // planned bypass anyway; the re-read below must then list it.
-        const rej = await watch(codec.buildSetBypass(b.effectId, b.bypassed), SCENE_WRITE_WINDOW_MS);
-        wrote++;
-        if (rej && !isAmbiguousCode(rej)) push({ op: 'set_bypass', target: `scene ${sc.scene} ${b.id}`, acked: false, warning: `${deviceLabel} rejected the bypass: ${deps.formatErrorCode(rej)}` });
-        continue;
+      if (live && !b.bypassOnly && live.channel !== b.channel) {
+        ops.push({ op: 'set_channel', what: 'channel select', id: b.id, frame: codec.buildSetChannel(b.effectId, b.channel as 0 | 1 | 2 | 3) });
       }
-      if (!b.bypassOnly && live.channel !== b.channel) {
-        const rej = await watch(codec.buildSetChannel(b.effectId, b.channel as 0 | 1 | 2 | 3), SCENE_WRITE_WINDOW_MS);
-        wrote++;
-        if (rej && !isAmbiguousCode(rej)) push({ op: 'set_channel', target: `scene ${sc.scene} ${b.id}`, acked: false, warning: `${deviceLabel} rejected the channel select: ${deps.formatErrorCode(rej)}` });
-      }
-      if (live.bypassed !== b.bypassed) {
-        const rej = await watch(codec.buildSetBypass(b.effectId, b.bypassed), SCENE_WRITE_WINDOW_MS);
-        wrote++;
-        if (rej && !isAmbiguousCode(rej)) push({ op: 'set_bypass', target: `scene ${sc.scene} ${b.id}`, acked: false, warning: `${deviceLabel} rejected the bypass: ${deps.formatErrorCode(rej)}` });
+      // Not in the status read: placement is judged by the verify step, but
+      // the scene's engaged state would go unchecked, so an Input/Output
+      // left bypassed could leave the scene silent under ok:true. Send the
+      // planned bypass anyway; the re-read below must then list it.
+      if (!live || live.bypassed !== b.bypassed) {
+        ops.push({ op: 'set_bypass', what: 'bypass', id: b.id, frame: codec.buildSetBypass(b.effectId, b.bypassed) });
       }
     }
-    const check = wrote > 0 ? await readStatus(ctx, codec, timeout) : status;
-    if (wrote > 0) { st.frames++; markDirty(connectionLabel); }
-    const wrong = sc.blocks.filter((b) => {
-      const l = check?.find((e) => e.effectId === b.effectId);
+    const reread = async (): Promise<LiveBlockState[] | undefined> => { st.frames++; return readStatus(ctx, codec, timeout); };
+    const wrongIn = (read: LiveBlockState[] | undefined): typeof sc.blocks => sc.blocks.filter((b) => {
+      const l = read?.find((e) => e.effectId === b.effectId);
       return l !== undefined && ((!b.bypassOnly && l.channel !== b.channel) || l.bypassed !== b.bypassed);
     });
+    let check: LiveBlockState[] | undefined = status;
+    if (ops.length > 0) {
+      let oneByOne = perWritePacing();
+      if (!oneByOne) {
+        // Paced, one listener over all of them; the re-read is the judge.
+        const batch = openRejectionBatch(ctx, codec, [0x0a, 0x0b]);
+        try {
+          for (const o of ops) { send(o.frame); await sleep(BATCH_WRITE_GAP_MS); }
+          check = await reread();
+        } finally {
+          batch.close();
+        }
+        oneByOne = batch.hard().length > 0 || wrongIn(check).length > 0;
+        if (oneByOne) resentScenes.push(sc.scene);
+      }
+      if (oneByOne) {
+        for (const o of ops) {
+          const rej = await watch(o.frame, SCENE_WRITE_WINDOW_MS);
+          if (rej && !isAmbiguousCode(rej)) push({ op: o.op, target: `scene ${sc.scene} ${o.id}`, acked: false, warning: `${deviceLabel} rejected the ${o.what}: ${deps.formatErrorCode(rej)}` });
+        }
+        check = await reread();
+      }
+      markDirty(connectionLabel);
+    }
+    const wrong = wrongIn(check);
     const unseen = check === undefined ? [] : sc.blocks.filter((b) => !check.some((e) => e.effectId === b.effectId));
     push(check === undefined
       ? { op: 'switch_scene', target: `scene ${sc.scene} state`, acked: false, unconfirmed: true, warning: `scene ${sc.scene}: written but the re-read did not answer` }
@@ -533,6 +663,7 @@ async function writeScenes(deps: BuildDeps, ctx: DispatchCtx, plan: BuildPlan, s
       push({ ...r, target: `scene ${sc.scene} name` });
     }
   }
+  if (resentScenes.length > 0) notes.push(`scene ${resentScenes.join(', ')}: a paced channel/bypass write was refused or did not hold, so they were sent again one at a time`);
 }
 
 /**
@@ -669,10 +800,31 @@ async function writeSlotParams(
   st: BuildState,
   push: (w: WriteResult) => void,
   overBudget: () => boolean,
+  sleep: (ms: number) => Promise<void>,
   restoreChannel: (effectId: number) => number,
   notes?: string[],
 ): Promise<void> {
   const { writer, codec, catalog, shape, deviceLabel, betaWarning: BETA } = deps;
+  /**
+   * Select a block's channel on the active scene and read it back: params go
+   * to whichever channel is selected, so a select that did not land would put
+   * them on the wrong one. A unit that does not list the block (or does not
+   * answer) leaves it unconfirmed, after the full wait.
+   */
+  const selectChannel = async (effectId: number, channel: number): Promise<{ confirmed: boolean; failed?: string }> => {
+    st.frames++;
+    const rej = await deps.sendAndWatchForError(ctx, codec.buildSetChannel(effectId, channel as 0 | 1 | 2 | 3), CHANNEL_SELECT_WINDOW_MS);
+    if (rej && !isAmbiguousCode(rej)) return { confirmed: false, failed: `answered ${deps.formatErrorCode(rej)}` };
+    const read = async (): Promise<number | undefined> => {
+      st.frames++;
+      return (await readStatus(ctx, codec, deps.getResponseTimeoutMs))?.find((e) => e.effectId === effectId)?.channel;
+    };
+    if (await read() === channel) return { confirmed: true };
+    await sleep(CHANNEL_SELECT_SETTLE_MS);
+    const now = await read();
+    if (now === undefined || now === channel) return { confirmed: now === channel };
+    return { confirmed: false, failed: `still reports channel ${shape.channel_names[now] ?? now}` };
+  };
   for (const slotSpec of spec.slots) {
     if (overBudget()) break;
     if (slotSpec.params === undefined) continue;
@@ -699,15 +851,13 @@ async function writeSlotParams(
           push({ op: 'set_channel', target: `${slug} (channel "${channelKey}")`, acked: false, warning: `unknown channel key "${channelKey}" on ${slug}. Valid channels: ${shape.channel_names.join(', ')}.` });
           continue;
         }
-        st.frames++;
-        const rej = await deps.sendAndWatchForError(ctx, codec.buildSetChannel(effectId, wireChannel as 0 | 1 | 2 | 3));
-        if (rej && !isAmbiguousCode(rej)) {
-          push({ op: 'set_channel', target: `${slug} (channel ${upper})`, acked: false, warning: `${deviceLabel} rejected set_channel: ${deps.formatErrorCode(rej)}. ${BETA}` });
+        const sel = await selectChannel(effectId, wireChannel);
+        if (sel.failed !== undefined) {
+          push({ op: 'set_channel', target: `${slug} (channel ${upper})`, acked: false, warning: `${deviceLabel} ${sel.failed} on set_channel; none of ${slug}'s channel ${upper} params were written. ${BETA}` });
           continue;
         }
         selected = wireChannel;
-        // Silence is not an ack: the channel select has no echo.
-        push({ op: 'set_channel', target: `${slug} (channel ${upper})`, acked: false, unconfirmed: true, display_value: upper });
+        push({ op: 'set_channel', target: `${slug} (channel ${upper})`, acked: sel.confirmed, ...(sel.confirmed ? {} : { unconfirmed: true }), display_value: upper });
         const unmute = withDynaCabUnmute(slug, Object.entries(paramMap as Record<string, number | string>));
         if (unmute.added) notes?.push(`${slug} channel ${upper}: the spec configures the second Dyna-Cab slot, so mute2 is set to "--" (unmuted)`);
         for (const [paramName, value] of orderParamsForWrite(unmute.entries as Array<[string, number | string]>)) {
@@ -723,12 +873,11 @@ async function writeSlotParams(
       }
       const back = restoreChannel(effectId);
       if (selected !== undefined && selected !== back) {
-        st.frames++;
-        const rej = await deps.sendAndWatchForError(ctx, codec.buildSetChannel(effectId, back as 0 | 1 | 2 | 3));
+        const sel = await selectChannel(effectId, back);
         const name = shape.channel_names[back] ?? String(back);
-        push(rej && !isAmbiguousCode(rej)
-          ? { op: 'set_channel', target: `${slug} (restore channel ${name})`, acked: false, warning: `${deviceLabel} rejected restoring ${slug} to channel ${name}: ${deps.formatErrorCode(rej)}` }
-          : { op: 'set_channel', target: `${slug} (restore channel ${name})`, acked: false, unconfirmed: true, display_value: name });
+        push(sel.failed !== undefined
+          ? { op: 'set_channel', target: `${slug} (restore channel ${name})`, acked: false, warning: `${deviceLabel} ${sel.failed} restoring ${slug} to channel ${name}` }
+          : { op: 'set_channel', target: `${slug} (restore channel ${name})`, acked: sel.confirmed, ...(sel.confirmed ? {} : { unconfirmed: true }), display_value: name });
       }
       continue;
     }

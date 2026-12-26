@@ -8,7 +8,10 @@
  * + read (0x77/0x78/0x79, fn=0x03 7F 7F).
  *
  * Fault knobs let a test make the unit drop a block, ignore a cable, refuse
- * a template load, or stay silent on a query.
+ * a write with a 0x64, lose writes that arrive too fast, refuse a template
+ * load, or stay silent on a query. `latencyMs` delays every answer by a round
+ * trip; the unit handles frames in the order they were sent (an assumption
+ * about the hardware, not a measurement of it).
  */
 import type { DispatchCtx } from '@mcp-midi-control/core/protocol-generic/types.js';
 import type { MidiConnection } from '@mcp-midi-control/core/midi/transport.js';
@@ -44,6 +47,16 @@ export interface SimFaults {
   ignoreBypassOf?: number;
   /** Leave these effect ids out of the fn=0x13 status dump (placed, but unlisted). */
   statusOmits?: Set<number>;
+  /** Refuse a write with this 0x64 code and ignore it (`applied`: do it anyway). `times` limits how often (default: always). */
+  reject?: Array<{ what: 'insert' | 'channel' | 'bypass'; id: number; code: number; times?: number; applied?: boolean } | { what: 'cable'; to: string; code: number; times?: number; applied?: boolean }>;
+  /** Extra delay on the 0x64 of a refused write, on top of the round trip. */
+  rejectDelayMs?: number;
+  /** Lose an insert or cable that arrives less than this after the previous grid edit. */
+  minGridEditGapMs?: number;
+  /** Lose the first N cell selects, so the insert lands at the old cursor. */
+  dropSelects?: number;
+  /** Ignore channel selects on this effect id, without a 0x64. */
+  ignoreChannelOf?: number;
 }
 
 interface Cell { id: number; mask: number }
@@ -73,6 +86,10 @@ export function createGen3Sim(opts: {
   /** Cells already on the grid (1-based), e.g. the preset being replaced. */
   initial?: Array<{ row: number; col: number; id: number; mask?: number }>;
   faults?: SimFaults;
+  /** Round trip added to every answer (default 0). */
+  latencyMs?: number;
+  /** Echo parameter SETs the way FM3 / FM9 / III hardware does (default off). */
+  echoParams?: boolean;
 }): Gen3Sim {
   const { modelByte: model, rows, cols } = opts;
   const sceneCount = opts.sceneCount ?? 8;
@@ -107,7 +124,23 @@ export function createGen3Sim(opts: {
   const posToRC = (pos: number): { row: number; col: number } => ({ row: (pos % rows) + 1, col: Math.floor(pos / rows) + 1 });
   const k = (r: number, c: number): string => `${r},${c}`;
   const frame = (fn: number, payload: number[]): number[] => recomputeGen3Checksum([...SYSEX_PREFIX, model, fn, ...payload, 0x00, 0xf7]);
-  const emit = (b: number[]): void => { setTimeout(() => { for (const h of [...handlers]) h(b); }, 2); };
+  const latency = opts.latencyMs ?? 0;
+  const emit = (b: number[], extraMs = 0): void => { setTimeout(() => { for (const h of [...handlers]) h(b); }, 2 + latency + extraMs); };
+  const rejected = (what: string, target: number | string, fn: number): boolean => {
+    const f = faults.reject?.find((x) => x.what === what && (x.what === 'cable' ? x.to : x.id) === target && (x.times ?? 1) > 0);
+    if (!f) return false;
+    if (f.times !== undefined) f.times--;
+    emit(frame(0x64, [fn, f.code]), faults.rejectDelayMs ?? 0);
+    return f.applied !== true;
+  };
+  let lastGridEdit = -Infinity;
+  const tooFast = (): boolean => {
+    const now = performance.now();
+    const lost = now - lastGridEdit < (faults.minGridEditGapMs ?? 0);
+    lastGridEdit = now;
+    return lost;
+  };
+  let selectsToDrop = faults.dropSelects ?? 0;
   const ensureBlock = (id: number): void => { for (const s of scenes) if (!s.has(id)) s.set(id, { channel: 0, bypassed: faults.freshBypassed?.has(id) === true }); };
   const nameBytes = (s: string): number[] => { const a = new Array<number>(32).fill(0); for (let i = 0; i < Math.min(32, s.length); i++) a[i] = s.charCodeAt(i); return a; };
   // Name frames: [sub, pad, block14, param14, value32(5), modifier14, count14=32, 8-to-7-packed name (37 B)].
@@ -160,13 +193,14 @@ export function createGen3Sim(opts: {
     if (fn === 0x0a) {
       const id = b[6] | (b[7] << 7);
       if (b[8] === 0x7f) return;
-      if (faults.ignoreBypassOf === id) return;
+      if (faults.ignoreBypassOf === id || rejected('bypass', id, 0x0a)) return;
       const s = scenes[state.activeScene].get(id);
       if (s) s.bypassed = b[8] === 1;
       return;
     }
     if (fn === 0x0b) {
       const id = b[6] | (b[7] << 7);
+      if (b[8] !== 0x7f && (faults.ignoreChannelOf === id || rejected('channel', id, 0x0b))) return;
       const s = scenes[state.activeScene].get(id);
       if (s && b[8] !== 0x7f) s.channel = b[8];
       return;
@@ -189,12 +223,13 @@ export function createGen3Sim(opts: {
     }
     if (fn !== 0x01) return;
     const sub = b[6];
-    if (sub === 0x30) { const pos = selectByFrame.get(hexKey(b)); if (pos !== undefined) cursor = pos; return; }
+    if ((sub === 0x09 || sub === 0x52) && opts.echoParams) { emit(b); return; }
+    if (sub === 0x30) { if (selectsToDrop > 0) { selectsToDrop--; return; } const pos = selectByFrame.get(hexKey(b)); if (pos !== undefined) cursor = pos; return; }
     if (sub === 0x32) {
       const id = b[8] | (b[9] << 7);
       const { row, col } = posToRC(cursor);
       if (id === 0) { grid.delete(k(row, col)); return; }
-      if (faults.dropInsert?.has(id)) return;
+      if (tooFast() || faults.dropInsert?.has(id) || rejected('insert', id, 0x01)) return;
       if (id >= 1024 && faults.shuntInUse?.has(id - 1024)) { emit(frame(0x64, [0x01, 0x02])); return; }
       // A block already on the grid elsewhere: the unit ignores the insert (field evidence), it does not move it.
       if (id < 1024 && [...grid.values()].some((c) => c.id === id)) return;
@@ -206,7 +241,7 @@ export function createGen3Sim(opts: {
       const r = routeByFrame.get(hexKey(b));
       if (!r) return;
       const dst = k(r.destRow, r.from.col + 1);
-      if (faults.dropCableTo?.has(dst)) return;
+      if (tooFast() || faults.dropCableTo?.has(dst) || rejected('cable', dst, 0x01)) return;
       const cell = grid.get(dst);
       if (!cell || !grid.has(k(r.from.row, r.from.col))) return;
       cell.mask = r.connect ? cell.mask | (1 << (r.from.row - 1)) : cell.mask & ~(1 << (r.from.row - 1));
