@@ -172,13 +172,15 @@ Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
 ## Asks, ranked
 
 ### SESSION-3: Check the live reads and `midi_merge`
-**Tier: SESSION | ~5 minutes | read-only plus changes you make on the panel | unlocks: reading back every knob, and confirming a CC write without listening**
+**Tier: SESSION | ~5 minutes | reads, plus one unsaved cutoff change | unlocks: reading back every knob, and confirming a CC write without listening**
 
 With the MicroFreak connected and MIDI Control Center quit, in your MCP host:
 
 1. Ask "what is the filter cutoff on my MicroFreak right now?" Turn the Cutoff
    knob a long way, then ask again. The number should follow the knob.
-2. Ask it to set the cutoff to 40, then read it. It should answer about 40.
+2. Ask it to set the cutoff to 40, then read it. It should answer about 40. If
+   the value did not move, check that `MCP_MICROFREAK_CHANNEL` matches the synth's
+   input channel. Reload the preset afterwards to drop the change.
 3. Ask for the oscillator type and compare the name with the panel.
 4. Ask for the MIDI merge setting and compare it with `Utility > MIDI > Merge`.
 

@@ -111,15 +111,27 @@ function liveResult(config: FreakConfig, block: string, name: string, raw: numbe
     );
   }
   if (list !== undefined) {
-    const index = Math.round((raw * (list.length - 1)) / LIVE_FULL_SCALE);
-    return { ...base, display_value: list[index] ?? `unknown(${index})`, unit: 'enum' };
+    const last = list.length - 1;
+    const index = Math.round((raw * last) / LIVE_FULL_SCALE);
+    // The word is scaled by the firmware's own list length, so a unit with fewer
+    // entries lands between our positions. Naming the nearest one would be a guess.
+    const label = Math.round((index * LIVE_FULL_SCALE) / last) === raw ? list[index] : undefined;
+    if (label === undefined) {
+      throw new DispatchError(
+        'bad_request', LABEL,
+        `${LABEL} answered '${key}' with ${raw}, which matches no entry of the firmware 5 list, so no name is `
+        + 'reported. Older firmware has a shorter list. Ask the user to read it on the panel.',
+      );
+    }
+    return { ...base, display_value: label, unit: 'enum' };
   }
   return { ...base, display_value: Math.round((raw / LIVE_FULL_SCALE) * 1000) / 10, unit: 'percent' };
 }
 
 /**
- * Read live words inside one session. An entry is undefined where the device
- * did not answer; the session is closed whatever happens.
+ * Read live words inside one session, stopping at the first one the device does
+ * not answer: that entry is undefined and the result ends there. The session is
+ * closed whatever happens.
  */
 async function readLiveWords(
   config: FreakConfig,
@@ -137,8 +149,8 @@ async function readLiveWords(
       ctx.conn.send(buildLiveRead(nextSeq(), address, device));
       const reply = await waiter;
       out.push(reply === undefined ? undefined : decodeLiveReply(reply));
-      // One silence means the device is not answering this opcode at all
-      // (older firmware, wrong port); asking again only adds timeouts.
+      // Usually the device does not answer this opcode at all (older firmware,
+      // wrong port), and asking again only adds timeouts.
       if (reply === undefined) break;
     }
   } finally {
@@ -365,6 +377,10 @@ export function createReader(config: FreakConfig): DeviceReader {
         const { block, name } = queries[i];
         const raw = words[n];
         try {
+          if (n >= words.length) {
+            throw new DispatchError('no_ack', LABEL,
+              `${block}.${name} was not asked for: the batch stopped at an earlier read the device did not answer.`);
+          }
           if (raw === undefined) throw noLiveReply(LABEL, block, name);
           done[i] = liveResult(config, block, name, raw);
         } catch (err) {

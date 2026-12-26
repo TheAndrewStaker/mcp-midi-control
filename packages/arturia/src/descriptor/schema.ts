@@ -98,7 +98,12 @@ function globalParam(g: FreakGlobal): ParamSchema {
       enum_values: table,
       host_label: g.label,
       encode: (display: number | string): number => {
-        if (typeof display === 'number') return display;
+        if (typeof display === 'number') {
+          if (values[display] === undefined) {
+            throw new Error(`${g.param}: expected one of ${values.filter((v) => v !== undefined).join(' / ')}, got ${display}`);
+          }
+          return display;
+        }
         const s = display.trim().toLowerCase();
         const i = values.findIndex((v) => v?.toLowerCase() === s);
         if (i === -1) {

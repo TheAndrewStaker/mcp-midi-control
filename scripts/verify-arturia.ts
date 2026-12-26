@@ -1508,6 +1508,19 @@ function check(label: string, ok: boolean, detail = '') {
     check('live oscillator type reads as its engine name', r.display_value === 'Vocoder', JSON.stringify(r));
   }
   {
+    // An older payload scales the type by its own last engine index, 17 in some:
+    // index 9 of 17 must not come back as whichever firmware 5 engine is nearest.
+    const msg = await refusal(() => read.getParam!(liveConn({ 0: Math.round((9 * 0x7fff) / 17) }).ctx, 'oscillator', 'type'));
+    check('an oscillator type off the firmware 5 grid is refused, not guessed', /matches no entry/.test(msg), msg);
+    const zero = await refusal(() => read.getParam!(liveConn({ 0: 0 }).ctx, 'oscillator', 'type'));
+    check('oscillator type 0 has no engine and is refused', /matches no entry/.test(zero), zero);
+    // Three more rows of the author's CC 9 sweep, including the rounding edge.
+    for (const [raw, name] of [[1489, 'BasicWaves'], [16384, 'Speech'], [32767, 'Hit Grains']] as const) {
+      const r = await read.getParam!(liveConn({ 0: raw }).ctx, 'oscillator', 'type');
+      check(`oscillator type ${raw} reads ${name}`, r.display_value === name, JSON.stringify(r));
+    }
+  }
+  {
     const c = liveConn({});
     const msg = await refusal(() => read.getParam!(c.ctx, 'filter', 'cutoff'));
     check('a silent device is an error, not a value', /No reply reading filter\.cutoff/.test(msg), msg);
@@ -1533,6 +1546,7 @@ function check(label: string, ok: boolean, detail = '') {
       { block: 'filter', name: 'cutoff' }, { block: 'filter', name: 'resonance' }, { block: 'keyboard', name: 'glide' },
     ]);
     check('a batch stops asking after a silent read', c.ops().filter((o) => o === CMD.LIVE_READ).length === 2 && b.failed_indices.join() === '1,2', JSON.stringify(b));
+    check('a read the batch never made says so', /No reply/.test(b.errors?.[1] ?? '') && /was not asked for/.test(b.errors?.[2] ?? ''), JSON.stringify(b.errors));
   }
   {
     const c = liveConn({});
@@ -1541,6 +1555,11 @@ function check(label: string, ok: boolean, detail = '') {
   }
   const merge = MICROFREAK_DESCRIPTOR.blocks.system!.params.midi_merge!;
   check('midi_merge writes by label from wire 1', merge.encode('USB+KBD') === 1 && merge.encode('midi+usb+kbd') === 3 && merge.enum_values?.[0] === undefined);
+  for (const bad of [0, 4]) {
+    let threw = false;
+    try { merge.encode(bad); } catch { threw = true; }
+    check(`midi_merge refuses the meaningless wire value ${bad}`, threw && merge.encode(2) === 2);
+  }
 }
 
 console.log(failures === 0

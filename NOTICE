@@ -87,6 +87,15 @@ data derived from:
     The FM3 USB-CDC serial pacing (64-byte slices, 3 ms apart) used for
     the preset dump load. Reimplemented here, not copied.
 
+This product also includes MicroFreak protocol data derived from:
+
+  - freakout  (MIT License)
+    Copyright (c) 2026 Kevin Morrill
+    https://github.com/kmorrill/freakout
+    The live-parameter read (SysEx 0x41 / 0x40 / 0x1C / 0x1D), the addresses
+    of the live words, the firmware 5 oscillator engine order, and the MIDI
+    Merge setting's id and values. Reimplemented here, not copied.
+
 Additional development-only dependencies (TypeScript, tsx, jest,
 etc.) are not redistributed in Object form and are listed in
 package.json.
