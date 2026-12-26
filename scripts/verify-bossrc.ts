@@ -543,23 +543,34 @@ check('RC-600 all 16 blank slots target=(none)', rc600Assigns0.every((a) => a.ta
 // 13. Populate one slot's raw bytes directly (neither real corpus file has a
 //     populated assign) and confirm the read path reports a RAW ordinal
 //     token, never a guessed label: the exact evidence-bar behavior
-//     codec/rc600.ts exists to enforce. The SAME raw values (C=87, H=12) would
+//     codec/rc600.ts exists to enforce. The SAME raw values (87, 12) would
 //     decode as "CC#81" / "TRK2 PLY/STP" under the mk2's dictionary; the
 //     RC-600 binding must NOT reuse that mapping.
 const rc600Doc1 = parseRc0(rc600Src);
 setLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/A', 1);
-setLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/C', 87);
-setLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/H', 12);
+setLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/B', 87);
+setLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/G', 12);
 const rc600Assigns1 = rc600ReadAllAssigns(rc600Doc1, 0);
 eq('RC-600 populated slot 1 SW=true', rc600Assigns1[0].sw, true);
 eq('RC-600 populated slot reports RAW source token (no label guess)', rc600Assigns1[0].source, 'SOURCE#87');
 eq('RC-600 populated slot reports RAW target token (no label guess)', rc600Assigns1[0].target, 'TARGET#12');
 
 // 14. clearAssign restores the real-file-confirmed blank pattern.
+// The leaf values of two enabled slots in a populated RC-600 memory file: the
+// source sits in B and the target in G, not in the mk2's C and H.
+for (const [leaves, want] of [
+  [{ A: 1, B: 50, C: 0, D: 0, E: 0, F: 127, G: 771, H: 0, I: 2, J: 2 }, 'SOURCE#50 TARGET#771 act 0..127 value 2..2'],
+  [{ A: 1, B: 26, C: 0, D: 0, E: 1, F: 2, G: 86, H: 0, I: 0, J: 1 }, 'SOURCE#26 TARGET#86 act 1..2 value 0..1'],
+] as const) {
+  const doc = parseRc0(rc600Src);
+  for (const [leaf, v] of Object.entries(leaves)) setLeaf(doc, `database/mem#0/ASSIGN2/${leaf}`, v);
+  const a = rc600ReadAllAssigns(doc, 0)[1];
+  eq(`RC-600 populated file slot reads as ${want}`, `${a.source} ${a.target} act ${a.actLo}..${a.actHi} value ${a.targetMin}..${a.targetMax}`, want);
+}
 rc600ClearAssign(rc600Doc1, 0, 1);
 eq('RC-600 clearAssign restores blank SW', getLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/A'), '0');
-eq('RC-600 clearAssign restores blank SOURCE', getLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/C'), '0');
-eq('RC-600 clearAssign restores blank TARGET', getLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/H'), '0');
+eq('RC-600 clearAssign restores blank SOURCE', getLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/B'), '0');
+eq('RC-600 clearAssign restores blank TARGET', getLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/G'), '0');
 eq('RC-600 clearAssign restores blank ACT.HI default', getLeaf(rc600Doc1, 'database/mem#0/ASSIGN1/F'), '127');
 
 // 15. Live surface: switch_preset (memory M -> PC M-1), and its OWN CTL-channel

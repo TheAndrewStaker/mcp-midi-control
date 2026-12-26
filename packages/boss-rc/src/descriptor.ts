@@ -34,8 +34,8 @@
  * `BossRcConfig.assign` (a `BossRcAssignBinding`; see that interface). The
  * mk2 config (`codec/mk2`) shipped first with a hardware-confirmed ordinal
  * codec (full read + author). The RC-600 config (`codec/rc600`) shares the
- * A/B storage shape and the same ASSIGN block letter positions (byte-confirmed
- * against real RC-600 files) but ships READ-ONLY ordinals (no confirmed
+ * A/B storage shape and a ten-leaf ASSIGN block, with its own letters for
+ * source, mode and target, and ships READ-ONLY ordinals (no confirmed
  * source/target label map yet (see `codec/rc600.ts`); its `assign` binding
  * refuses to author a populated slot, while rename-only authoring (spec.name)
  * still works. The RC-500 / mk1 (single-file, no `<count>`) remain later
@@ -322,8 +322,8 @@ const RC600_ASSIGN_BLOCK: BlockSchema = {
 };
 
 /**
- * RC-600 ASSIGN binding: structure-only (real-file-confirmed letter positions
- * + blank-default pattern), source/target ordinals reported raw and authoring
+ * RC-600 ASSIGN binding: structure-only (letter positions + blank-default
+ * pattern, both from real files), source/target ordinals reported raw and authoring
  * refused: see `codec/rc600.ts`'s module docstring for the evidence and why.
  */
 const RC600_ASSIGN_BINDING: BossRcAssignBinding = {
