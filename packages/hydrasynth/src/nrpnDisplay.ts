@@ -27,7 +27,7 @@
  *   reverbpredelay wire 590 → "18.5 ms"
  * These are encoded as goldens in scripts/hydrasynth/verify-nrpn-display.ts.
  */
-import { LFO_RATES_SYNC_OFF, REVERB_TIMES } from './enums.js';
+import { LFO_RATES_SYNC_OFF, REVERB_TIMES, SOME_MORE_DELAY_TIMES } from './enums.js';
 
 export interface NrpnDisplayFormula {
   /** Human-readable unit tag for tool responses (e.g. "Hz", "ms", "0.0..128.0", "%"). */
@@ -52,6 +52,8 @@ export interface NrpnDisplayFormula {
    * display ms) reads the same source of truth as encode/decode.
    */
   readonly msLookup?: readonly number[];
+  /** For time tables only: wire distance between two table indices (64; 8 for delay time; 1 for slot-coded params). */
+  readonly wirePerIndex?: number;
 }
 
 /**
@@ -118,7 +120,10 @@ function percent(): NrpnDisplayFormula {
  * (wire/64), then the index walks a piecewise schedule of (count,
  * lower-bound-ms, step-ms) tuples.
  */
-function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; stepMs: number }>): NrpnDisplayFormula {
+function timeTable(
+  segments: ReadonlyArray<{ count: number; baseMs: number; stepMs: number }>,
+  wirePerIndex = 64,
+): NrpnDisplayFormula {
   // Precompute the lookup once.
   const lookup: number[] = [];
   for (const { count, baseMs, stepMs } of segments) {
@@ -126,9 +131,15 @@ function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; step
       lookup.push(baseMs + i * stepMs);
     }
   }
+  return timeLookup(lookup, wirePerIndex);
+}
+
+/** Bidirectional formula over an explicit index → ms table. */
+function timeLookup(lookup: readonly number[], wirePerIndex: number): NrpnDisplayFormula {
   return {
     unitLabel: 'ms / Sec',
     msLookup: lookup,
+    wirePerIndex,
     // Display time (ms / "2.5s") → wire. Inverse of `decode`: find the
     // index whose tabled ms is nearest the target, then wire = idx × 64
     // (the device's wire↔index relationship; decode does idx = wire/64).
@@ -142,10 +153,10 @@ function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; step
         const err = Math.abs(lookup[i]! - targetMs);
         if (err < bestErr) { bestErr = err; bestIdx = i; }
       }
-      return Math.min(bestIdx * 64, 8192);
+      return bestIdx * wirePerIndex;
     },
     decode: (wire) => {
-      const idx = Math.min(Math.max(Math.round(wire / 64), 0), lookup.length - 1);
+      const idx = Math.min(Math.max(Math.round(wire / wirePerIndex), 0), lookup.length - 1);
       const ms = lookup[idx]!;
       if (ms >= 1000) {
         // Device shows seconds with at least one decimal, e.g. "20.0 Sec",
@@ -153,10 +164,41 @@ function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; step
         const seconds = (ms / 1000).toFixed(2).replace(/(\.\d)0+$/, '$1');
         return `${seconds} Sec`;
       }
+      if (!Number.isInteger(ms)) return `${ms.toFixed(1)} ms`; // delay time below 10 ms
       return `${Math.round(ms)} ms`;
     },
   };
 }
+
+/**
+ * Free (sync-off) delay time: 1025 entries, 1 ms..3 s, one index per 8 wire.
+ * Source: the nrpn.ts delaytimesyncoff notes. The 50-150 ms run has 16 entries
+ * per 10 ms (184..344 is 160 entries), so it uses the 16-entry pattern of
+ * Edisyn's driver, not the 18-entry one printed in the notes.
+ */
+const DELAY_TIME_TABLE = timeLookup((() => {
+  const out: number[] = [];
+  for (let i = 0; i < 72; i++) out.push(1 + i * 0.125);
+  const steps: ReadonlyArray<readonly [index: number, ms: number]> = [
+    [72, 10], [84, 11], [92, 12], [98, 13], [100, 15], [103, 16], [106, 17], [108, 18], [111, 19],
+    [114, 20], [119, 21], [122, 22], [124, 23], [127, 25], [130, 26], [132, 27], [135, 28], [138, 29],
+    [140, 30], [146, 31], [148, 32], [151, 33], [154, 35], [156, 36], [159, 37], [162, 38], [164, 39],
+    [167, 40], [171, 41], [172, 42], [174, 43], [176, 45], [177, 46], [179, 47], [180, 48], [182, 49],
+  ];
+  steps.forEach(([index, ms], n) => {
+    const end = steps[n + 1]?.[0] ?? 184;
+    for (let i = index; i < end; i++) out.push(ms);
+  });
+  const repeat = (from: number, to: number, stride: number, offsets: readonly number[]): void => {
+    for (let base = from; base < to; base += stride) for (const o of offsets) out.push(base + o);
+  };
+  repeat(50, 150, 10, [0, 0, 0, 1, 2, 2, 3, 3, 5, 6, 6, 7, 8, 8, 9, 9]);
+  repeat(150, 400, 10, [0, 0, 2, 3, 5, 6, 8, 9]);
+  repeat(400, 700, 10, [0, 2, 5, 8]);
+  repeat(700, 1000, 30, [0, 3, 8, 10, 15, 19, 22, 26]);
+  for (let i = 0; i <= 280; i++) out.push(parseDisplayTimeMs(SOME_MORE_DELAY_TIMES[i]!));
+  return out;
+})(), 8);
 
 /**
  * Env Attack / Hold sync-off — 129 entries, 0..36 s.
@@ -199,6 +241,10 @@ const ENV_DECAY_RELEASE_TABLE = timeTable([
 /**
  * Env Delay sync-off — 128 entries, 0..32 s.
  * Identical to Attack/Hold except capped at 32 s (not 36 s).
+ *
+ * These params share an NRPN address and carry the index itself (0..127) in
+ * the data LSB, under a slot number in the data MSB. The patch image stores
+ * the same bare index. So one index step is 1 on the wire, not 64.
  */
 const ENV_DELAY_TABLE = timeTable([
   { count: 20, baseMs: 0, stepMs: 1 },
@@ -213,7 +259,7 @@ const ENV_DELAY_TABLE = timeTable([
   { count: 10, baseMs: 5120, stepMs: 512 },
   { count: 12, baseMs: 10000, stepMs: 1000 },   // 10..22 s by 1
   { count: 6,  baseMs: 22000, stepMs: 2000 },   // 22..32 s by 2 (128 total)
-]);
+], 1);
 
 // ── Reverb predelay — non-linear formula ────────────────────────────
 
@@ -502,6 +548,8 @@ export const NRPN_DISPLAY: Record<string, NrpnDisplayFormula> = {
   lfo3delaysyncoff:   ENV_DELAY_TABLE,
   lfo4delaysyncoff:   ENV_DELAY_TABLE,
   lfo5delaysyncoff:   ENV_DELAY_TABLE,
+
+  delaytimesyncoff:   DELAY_TIME_TABLE,
 
   // FX wet/feedback (percent)
   prefxwet:    percent(),

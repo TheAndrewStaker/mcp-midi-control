@@ -281,6 +281,19 @@ export function resolveModRoutingWire(
   return undefined;
 }
 
+/** Legal range of each numeric arpeggiator param. The device has no use for values outside it. */
+const ARP_RANGES: Readonly<Record<string, readonly [min: number, max: number]>> = {
+  arpenable: [0, 1],
+  arpswing: [50, 75],
+  arpgate: [5, 100],
+  arpoctave: [1, 6],
+  arplength: [0, 32],
+  arptaptrig: [0, 1],
+  arpphrase: [1, 64],
+  arpratchet: [0, 127],
+  arpchance: [0, 100],
+};
+
 /**
  * Resolve user input to a wire integer.
  *
@@ -327,6 +340,13 @@ export function resolveNrpnValue(entry: HydrasynthNrpn, input: number | string):
   const displayFormula = NRPN_DISPLAY[entry.name];
   if (displayFormula?.encode !== undefined) {
     return { wire: displayFormula.encode(input), scaled: true, bipolar: false };
+  }
+  const arpRange = ARP_RANGES[entry.name];
+  if (arpRange !== undefined && typeof input === 'number') {
+    const [min, max] = arpRange;
+    if (!Number.isInteger(input) || input < min || input > max) {
+      throw new Error(`Parameter "${entry.name}" expects a whole number ${min}..${max}; got ${input}.`);
+    }
   }
   if (typeof input === 'string') {
     if (!entry.enumTable) {
@@ -707,8 +727,14 @@ export function fxSubParamLabel(entry: HydrasynthNrpn): string | undefined {
  *   - Multi-slot (entry.dataMsb defined): data-MSB = slot index,
  *     data-LSB = the 7-bit slot-relative value.
  *   - Plain 14-bit: data-MSB = (value >> 7) & 0x7F, data-LSB = value & 0x7F.
+ *     `entry.nrpnScale` multiplies the value first, for params whose patch
+ *     image holds a bare index but whose NRPN runs in steps of 8.
  */
-export function nrpnMessagesFor(entry: HydrasynthNrpn, channel: number, value: number): number[][] {
+export function nrpnMessagesFor(entry: HydrasynthNrpn, channel: number, rawValue: number): number[][] {
+  const value = rawValue * (entry.nrpnScale ?? 1);
+  if (entry.dataMsb !== undefined && value > 127) {
+    throw new Error(`Parameter "${entry.name}" takes a value of at most 127; got ${value}.`);
+  }
   const status = 0xb0 | ((channel - 1) & 0x0f);
   const dataMsb = entry.dataMsb !== undefined
     ? entry.dataMsb & 0x7f

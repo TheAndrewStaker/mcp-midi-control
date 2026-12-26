@@ -351,14 +351,16 @@ below is CONFIRMED against the device unless marked inferred.
 - CTL footswitches are **sequential from 33**: `CTL1`=`33`, `CTL2`=`34`
   (confirmed 2026-07-07), `CTL3`=`35` (**confirmed 2026-07-19**: an assign
   authored at ordinal 35 drove the owner's right-hand FS-5U on its target track,
-  turning the earlier extrapolation into a device-verified mapping). `CTL4` is
-  very likely `36` by the same stride but is UNSAMPLED; the codec refuses it
-  rather than guessing. These are the rear CTL/EXP-jack footswitches, e.g. an FS-5U.
+  turning the earlier extrapolation into a device-verified mapping). `CTL4`=`36`,
+  `EXP1`=`37` and `EXP2`=`38` are placed by counting (next bullets), not
+  sampled. These are the rear CTL/EXP-jack footswitches, e.g. an FS-5U.
 - **MIDI CC in the 64-95 range: `C = CC# + 6`** - device-confirmed at CC#80->`86`,
   CC#81->`87`, CC#82->`88`. So CC#83->`89` ... CC#95->`101`, CC#64->`70`
   (extrapolated WITHIN the confirmed 64-95 range only).
-- The `MIDI CC#01-31` range offset is NOT sampled - do not author a CC#01-31
-  source without a device check (may use a different base than the 64-95 range).
+- **`MIDI CC#01-31`: `C = CC# + 38`**, placed by counting. The guide lists
+  exactly 34 entries between CTL3 and CC#64 (CTL4, EXP1, EXP2, CC#01-31), and
+  exactly 34 ordinals (36..69) lie between the confirmed 35 and 70. Not yet
+  sampled on a unit.
 
 **TARGET ordinals (`H`) - per-track model, confirmed:**
 - **`H = (track-1) * 11 + fn`**, i.e. each track owns an 11-wide block matching

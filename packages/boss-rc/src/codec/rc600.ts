@@ -24,19 +24,24 @@
  *     5-track hardware confirmation.
  *   - ASSIGN1..ASSIGN16: 16 slots per memory (matches the Parameter Guide's
  *     "ASSIGN1-16" heading), each exactly 10 leaves `A..J`. BOTH real memories'
- *     all-16 slots carry the IDENTICAL blank-default byte pattern
- *     `A0 B0 C0 D0 E0 F127 G0 H0 I0 J1` as the mk2's own hardware-confirmed
- *     blank default (see `mk2.ts` `clearAssign`), strong circumstantial
- *     evidence the letter POSITIONS carry the same semantic roles (SW / mode /
- *     source / reserved / actLo / actHi / reserved / target / min / max)
- *     across both generations, even though neither corpus file has a
- *     POPULATED assign to confirm the source/target ORDINAL values from.
+ *     all-16 slots carry the blank pattern `A0 B0 C0 D0 E0 F127 G0 H0 I0 J1`,
+ *     the same as the mk2's.
+ *   - ASSIGN letter roles are NOT the mk2's. SOURCE is `B` and TARGET is `G`
+ *     (the mk2 uses `C` and `H`). The blank pattern can't show this, since all
+ *     four leaves are 0 there; the populated memory files in
+ *     r4free/rc-600-editor can. Their seven enabled slots carry
+ *     `B`=48..51/83/26 and `G`=771/81/95/86, with `C` and `H` 0 in every one.
+ *     Four of them read `G771` with `I`=`J`=0,1,2,3, four fixed values on one
+ *     target, so `I`/`J` are MIN/MAX; one reads `E1 F2`, so `E`/`F` are the
+ *     active range. `C` as SOURCE MODE is inferred: it follows SOURCE in the
+ *     guide, and it is 0 in every file seen.
  *
  * WHAT IS NOT DECODED, AND WHY THIS MODULE REFUSES TO GUESS IT. The mk2's
  * `H = (track-1)*11 + fn` / `SOURCE C = cc+6` ordinal math (mk2.ts) was
  * decoded by diffing a real MK2 OWNER'S POPULATED Assign table against the
  * front-panel display; a capture this module has no RC-600 equivalent of
- * (both corpus files hold only blank factory assigns). Two independent
+ * (the populated files come without a note of what the panel showed). Two
+ * independent
  * "guess from the manual's list order" attempts exist and DISAGREE with each
  * other, which is exactly why guessing is refused here:
  *
@@ -74,20 +79,18 @@ import { Rc0Doc, setLeaf, getLeaf } from './rc0.js';
 export const TRACK_COUNT = 6;
 
 /**
- * ASSIGN leaves A..J, same letter positions as the mk2 (see module docstring
- * for the byte-pattern evidence). Semantic ROLE names mirror the mk2's
- * `ASSIGN_LEAVES` for readability; only the mk2's `source`/`target`
- * ORDINAL VALUES are refused, not these letter positions.
+ * ASSIGN leaves A..J. The role names mirror the mk2's `ASSIGN_LEAVES`, but the
+ * letters for source, mode and target differ (see the module docstring).
  */
 const ASSIGN_LEAVES = {
   sw: 'A',
-  sourceMode: 'B',
-  source: 'C',
+  source: 'B',
+  sourceMode: 'C', // inferred: 0 in every file seen
   reservedD: 'D',
   actLo: 'E',
   actHi: 'F',
-  reservedG: 'G',
-  target: 'H',
+  target: 'G',
+  reservedH: 'H',
   targetMin: 'I',
   targetMax: 'J',
 } as const;
@@ -168,7 +171,7 @@ export function clearAssign(doc: Rc0Doc, memId: string | number, slot: number): 
   set(ASSIGN_LEAVES.reservedD, 0);
   set(ASSIGN_LEAVES.actLo, 0);
   set(ASSIGN_LEAVES.actHi, 127);
-  set(ASSIGN_LEAVES.reservedG, 0);
+  set(ASSIGN_LEAVES.reservedH, 0);
   set(ASSIGN_LEAVES.target, 0);
   set(ASSIGN_LEAVES.targetMin, 0);
   set(ASSIGN_LEAVES.targetMax, 1);

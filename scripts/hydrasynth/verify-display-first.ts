@@ -50,7 +50,7 @@ const DURATION_RE = /^(env[1-5](attack|decay|release|hold|delay)|lfo[1-5](delay|
 /** Free-running LFO rate (display-first Hz, device LFO_RATES_SYNC_OFF table). */
 const LFO_RATE_RE = /^lfo[1-5]ratesyncoff$/;
 /** Other non-time display-first families that legitimately carry an `encode`. */
-const NON_DURATION_ENCODE_RE = /^reverbtime$/;
+const NON_DURATION_ENCODE_RE = /^(reverbtime|delaytimesyncoff)$/;
 
 /**
  * Params that take an index / non-display value today and are NOT yet
@@ -124,7 +124,7 @@ for (const [name, f] of Object.entries(NRPN_DISPLAY)) {
     const displayMs = lookup[i]!;
     const resolved = resolveNrpnValue(entry, displayMs);
     const got = decodeNrpnDisplay(name, resolved.wire);
-    const want = decodeNrpnDisplay(name, i * 64);
+    const want = decodeNrpnDisplay(name, i * (f.wirePerIndex ?? 64));
     if (got !== want) {
       mismatches++;
       if (!firstBad) firstBad = `ms ${displayMs} → wire ${resolved.wire} → "${got}" (canonical "${want}")`;

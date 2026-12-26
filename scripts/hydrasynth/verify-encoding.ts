@@ -18,12 +18,13 @@
  * Run:  npx tsx scripts/hydrasynth/verify-encoding.ts
  *       (or via `npm test`).
  */
-import { findHydraNrpn } from '@mcp-midi-control/hydrasynth/nrpn.js';
+import { findHydraNrpn, HYDRASYNTH_NRPNS } from '@mcp-midi-control/hydrasynth/nrpn.js';
 import {
   resolveNrpnValue,
   nrpnMessagesFor,
   findMatchingNrpns,
 } from '@mcp-midi-control/hydrasynth/encoding.js';
+import { encodePatch, resolveApplyPatchValue } from '@mcp-midi-control/hydrasynth/patchEncoder.js';
 import { INIT_PATCH } from '@mcp-midi-control/hydrasynth/initPatch.js';
 
 interface Case {
@@ -57,7 +58,89 @@ function getOrThrow(name: string) {
   return e;
 }
 
+/** 14-bit NRPN [address, data] that set_param puts on the wire for a display value. */
+function sent(name: string, input: number | string): [number, number] {
+  const entry = getOrThrow(name);
+  const m = nrpnMessagesFor(entry, 1, resolveNrpnValue(entry, input).wire);
+  return [(m[0]![2]! << 7) | m[1]![2]!, (m[2]![2]! << 7) | m[3]![2]!];
+}
+
+/** 16-bit patch-image word that apply_patch writes at `byte` for a display value. */
+function imageWord(name: string, input: number | string, byte: number): number {
+  const buf = encodePatch(new Map([[name, resolveApplyPatchValue(getOrThrow(name), input).wire]]));
+  return buf[byte]! | (buf[byte + 1]! << 8);
+}
+
+// Expected [address, data] pairs from edisyn's Hydrasynth driver (Apache-2.0,
+// Sean Luke), as extracted by privatepublic-de/hydrasynth-editor (MIT,
+// commit 7b8df27), whose author checked it on a Desktop with firmware 2.2.0.
+const SLOT_GOLDENS: ReadonlyArray<readonly [string, number | string, number, number]> = [
+  ['arpenable', 1, 7299, 1],
+  // 0x3A 0x28: the CSV source calls this run lfo3 a second time.
+  ['lfo4step1', 64, 7464, 8192],
+  ['arpdivision', '1/16', 7299, 132],
+  ['arpswing', 63, 7299, 319],
+  ['arpgate', 53, 7299, 437],
+  ['arpoctave', 4, 7299, 644],
+  ['arplength', 17, 7299, 913],
+  ['arpratchet', 63, 7299, 1343],
+  ['arpchance', 50, 7299, 1458],
+  ['env1bpmsync', 1, 8064, 1537],
+  ['env1legato', 1, 8064, 897],
+  ['env1freerun', 1, 8064, 1665],
+  ['env1reset', 1, 8064, 1921],
+  ['env1delaysyncoff', '416ms', 8064, 1087],
+  ['env5bpmsync', 1, 8074, 1537],
+  ['env5delaysyncon', '1/4', 8074, 3086],
+  ['lfo1bpmsync', 1, 8068, 129],
+  ['lfo1smooth', 63, 8068, 831],
+  ['lfo1steps', 33, 8068, 929],
+  ['lfo1delaysyncoff', '416ms', 8068, 2239],
+  ['lfo1fadeinsyncon', '1/4', 8068, 2446],
+  ['ribbonglide', 63, 8123, 2239],
+  ['ribbonquantize', 1, 8123, 385],
+  ['macro6target3', 'Matrix 15 Depth', 8026, 590],
+  ['delaybpmsync', 1, 7664, 8],
+  ['lfo1ratesyncoff', '1.94 Hz', 8325, 4200],
+  ['lfo1phase', 90, 8112, 90],
+];
+
+/** The same source's patch-image words: [name, display value, byte offset, stored word]. */
+const IMAGE_GOLDENS: ReadonlyArray<readonly [string, number | string, number, number]> = [
+  ['env1delaysyncoff', '512ms', 488, 66],
+  ['env5delaysyncon', '1/4', 600, 14],
+  ['lfo1delaysyncoff', '512ms', 626, 66],
+  ['lfo1delaysyncon', '1/4', 626, 14],
+  ['lfo1fadeinsyncoff', 60, 628, 60],
+  ['lfo1phase', 90, 630, 90],
+  ['lfo1phase', 360, 630, 360],
+];
+
 const cases: Case[] = [
+  // ---------------- Slot-coded params + bare-index patch words ------------
+  ...SLOT_GOLDENS.map(([name, input, address, data]) =>
+    check(`slot: ${name}=${input} → NRPN ${address}:${data}`, () => deepEq(sent(name, input), [address, data]))),
+  ...IMAGE_GOLDENS.map(([name, input, byte, word]) =>
+    check(`image: ${name}=${input} → ${word} at byte ${byte}`, () => eq(imageWord(name, input, byte), word))),
+  check('slot: every "MSB = N" in the notes is the slot byte we send', () => {
+    // Skipped: rows whose name has spaces (panel events the synth only sends),
+    // and mutators 2-4, whose notes repeat mutator 1's "MSB = 0x0".
+    const wrong = HYDRASYNTH_NRPNS.filter((e) => {
+      const m = /^MSB\s*=\s*(0x[0-9a-f]+|\d+)/i.exec(e.notes);
+      return m !== null && /^[a-z0-9]+$/.test(e.name) && !/^mutator[2-4]/.test(e.name) && e.dataMsb !== Number(m[1]);
+    });
+    return wrong.length === 0 ? true : wrong.map((e) => e.name).join(', ');
+  }),
+  check('slot: macro 1-8 targets each have their own NRPN address', () => {
+    const at = HYDRASYNTH_NRPNS.filter((e) => /^macro[1-8]target[1-8]$/.test(e.name)).map((e) => (e.msb << 7) | e.lsb);
+    return at.length === 64 && new Set(at).size === 64 ? true : `${new Set(at).size} addresses for ${at.length} targets`;
+  }),
+  check('slot: a value over 127 is refused, not wrapped', () => {
+    try { sent('lfo1fadeinsyncoff', 1533); return 'should have thrown'; } catch (err) {
+      return /at most 127/.test((err as Error).message) ? true : (err as Error).message;
+    }
+  }),
+
   // ---------------- Lookup + alias resolution -----------------------------
   check('canonical name lookup: filter1cutoff', () => {
     const e = findHydraNrpn('filter1cutoff');

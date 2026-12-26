@@ -241,6 +241,15 @@ Notes on the NRPN map (see `nrpn.ts` JSDoc for full coverage):
   share an NRPN address per family and disambiguate via the
   **data-MSB byte** carrying a slot index. Auto-detected at
   generation time from shared-NRPN-address sibling entries.
+- **Mixed-param addresses.** The arp (`39 03`), ribbon (`3F 3B`), each LFO
+  (`3F 04`..`08`), each envelope's switches and delay (`3F 00`..`03`, `3F 0A`)
+  and the macro targets (`3E 30`..`6F`, slot 6 = trigger) also pack
+  several DIFFERENT params under one address, split by the data MSB. The
+  catalog notes give it as "MSB = N" and `dataMsb` carries it. A write without
+  it lands on slot 0: arp gate would write arp enable. Their data LSB is a bare
+  index (0..127), and the patch image stores that same index, not NRPN / 8.
+- **NRPN in steps of 8.** `lfo*ratesyncoff` and `delaybpmsync` carry index × 8
+  on NRPN and the bare index in the patch image (`nrpnScale`).
 - **CC↔NRPN aliases.** 117 of the 1175 entries are reachable via
   the manual's CC chart as well; those entries carry a `cc:` field
   and the CC-style id (e.g. `mixer.osc1_vol`) is registered as an

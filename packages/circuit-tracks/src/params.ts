@@ -21,8 +21,8 @@
  * registered too: the v3 guide prints its CCs but never states the channel, and
  * ch16 was HARDWARE-CONFIRMED 2026-07-25 (CC 13/15 dimmed the MIDI-track Macro
  * LEDs in Mixer View; CC 31 put audible reverb on a synth patched into Input 1).
- * Still unregistered: the LFO toggle bus (NRPN 0:122/0:123 — needs a
- * shared-NRPN enum-bus addr kind, a small codec touch).
+ * The eight LFO switches share NRPN 0:122: the value sent names both the switch
+ * and its state (`lfoSwitches`). Still unregistered: LFO fade mode (NRPN 0:123).
  */
 
 import type { ParamSchema } from '@mcp-midi-control/core/protocol-generic/types.js';
@@ -90,6 +90,20 @@ const projCc = (b: string, n: string, cc: number, dn: string, u: string, d: numb
   p(CH_PROJECT, b, n, { kind: 'cc', cc }, dn, u, d, e);
 const projNrpn = (b: string, n: string, msb: number, lsb: number, dn: string, u: string, d: number, e: Extra = {}) =>
   p(CH_PROJECT, b, n, { kind: 'nrpn', msb, lsb }, dn, u, d, e);
+
+/**
+ * One LFO's four switches. All eight (LFO 1 and 2) share NRPN 0:122 and own a
+ * pair of values each, off then on: LFO 1 from 12, LFO 2 from 22.
+ */
+function lfoSwitches(lfo: 1 | 2, base: number): CircuitParam[] {
+  return ([
+    ['one_shot', 'One Shot'], ['key_sync', 'Key Sync'],
+    ['common_sync', 'Common Sync'], ['delay_trigger', 'Delay Trigger'],
+  ] as const).map(([name, label], i) => {
+    const off = base + i * 2;
+    return synNrpn(`lfo${lfo}`, name, 0, 122, `LFO ${lfo} ${label}`, 'enum', off, { enum: { [off]: 'Off', [off + 1]: 'On' } });
+  });
+}
 
 // ── Registry ─────────────────────────────────────────────────────────
 
@@ -170,6 +184,7 @@ export const CIRCUIT_PARAMS: readonly CircuitParam[] = [
   synNrpn('lfo1', 'delay_sync', 0, 75, 'LFO 1 Delay Sync', 'count', 0, { min: 0, max: 35 }),
   synNrpn('lfo1', 'rate', 0, 76, 'LFO 1 Rate', 'count', 68, { min: 0, max: 127 }),
   synNrpn('lfo1', 'rate_sync', 0, 77, 'LFO 1 Rate Sync', 'count', 0, { min: 0, max: 35 }),
+  ...lfoSwitches(1, 12),
 
   // LFO 2
   synNrpn('lfo2', 'waveform', 0, 79, 'LFO 2 Waveform', 'enum', 0, { enum: LFO_WAVEFORM }),
@@ -179,6 +194,7 @@ export const CIRCUIT_PARAMS: readonly CircuitParam[] = [
   synNrpn('lfo2', 'delay_sync', 0, 84, 'LFO 2 Delay Sync', 'count', 0, { min: 0, max: 35 }),
   synNrpn('lfo2', 'rate', 0, 85, 'LFO 2 Rate', 'count', 68, { min: 0, max: 127 }),
   synNrpn('lfo2', 'rate_sync', 0, 86, 'LFO 2 Rate Sync', 'count', 0, { min: 0, max: 35 }),
+  ...lfoSwitches(2, 22),
 
   // FX + EQ
   synCc('fx', 'distortion_level', 91, 'Distortion Level', 'count', 0, { min: 0, max: 127 }),
@@ -423,6 +439,9 @@ function makeSchema(cp: CircuitParam): ParamSchema {
       encode: (display) => {
         if (typeof display === 'number') {
           if (table[display] !== undefined) return display;
+          // A shared-NRPN switch: 0 and 1 mean off and on, not wire ordinals.
+          const state = display === 0 ? byName.get('off') : display === 1 ? byName.get('on') : undefined;
+          if (state !== undefined) return state;
           throw new RangeError(`${cp.block}.${cp.name}: unknown wire ordinal ${display}`);
         }
         const hit = byName.get(display.trim().toLowerCase());

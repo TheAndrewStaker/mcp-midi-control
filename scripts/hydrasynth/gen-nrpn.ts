@@ -230,7 +230,16 @@ const ENUM_OVERRIDES: Record<string, { enumTable: string; enumValueScale?: numbe
   // Linking enables both `reverbtime: "16.0s"` (string lookup) and
   // `reverbtime: 105` (numeric index) flows through the same path.
   reverbtime: { enumTable: 'REVERB_TIMES', enumValueScale: 64 },
+  arpmode: { enumTable: 'ARP_MODES' },
+  arpoctmode: { enumTable: 'ARP_OCTAVE_MODES' },
 };
+
+/**
+ * Params whose notes name a table that covers only part of the range, so it
+ * must not be linked as the param's enum. Free delay time is index 744 and up
+ * only; nrpnDisplay.ts holds its full table.
+ */
+const PARTIAL_ENUM_PARAMS: ReadonlySet<string> = new Set(['delaytimesyncoff']);
 
 /**
  * The CSV uses a "look up the first numbered sibling" convention for
@@ -329,16 +338,14 @@ function main(): void {
     if (e.msb < 0 || e.msb > 127) throw new Error(`bad MSB ${e.msb} on ${e.name}`);
     if (e.lsb < 0 || e.lsb > 127) throw new Error(`bad LSB ${e.lsb} on ${e.name}`);
   }
-  // BPM-sync "Schrödinger" duplicates: edisyn's CSV has two NRPN
-  // entries for several time-domain params (e.g. `lfo3step1` at
-  // 0x3A 0x20 AND at 0x3A 0x28). One addresses the BPM-sync-OFF
-  // variant; the other addresses the BPM-sync-ON variant. Both
-  // are real registers in the device's working memory. We keep
-  // both but tag the second occurrence as `<name>_bpm_sync` so
-  // the lookup map keys are unique. The original CSV name maps
-  // to the first (lowest-address) variant by default — matches
-  // most "set X to Y" intents where the user doesn't say "BPM
-  // sync" explicitly.
+  // The CSV names two address runs `lfo3step1..8`. The second one (0x3A 0x28..
+  // 0x2F) follows LFO 1, 2 and 3 at 0x10, 0x18 and 0x20 and precedes LFO 5 at
+  // 0x30, and edisyn's driver uses it for LFO 4: it is a typo for `lfo4step`.
+  for (const e of entries) {
+    if (e.msb === 0x3a && e.lsb >= 0x28 && e.lsb <= 0x2f) e.name = e.name.replace(/^lfo3/, 'lfo4');
+  }
+  // Any other repeated name is kept, tagged `<name>_bpm_sync`, so the lookup
+  // map keys stay unique.
   const seen = new Map<string, NrpnRow>();
   const renamed: NrpnRow[] = [];
   for (const e of entries) {
@@ -442,6 +449,7 @@ function main(): void {
       enumLinkedCount++;
       continue;
     }
+    if (PARTIAL_ENUM_PARAMS.has(stripped)) continue;
     // Otherwise scan the notes for a known enum-table token.
     const tokenRe = /\b([A-Z][A-Z_0-9]{2,})\b/g;
     let tm: RegExpExecArray | null;

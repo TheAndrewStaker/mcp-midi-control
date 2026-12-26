@@ -211,6 +211,24 @@ export interface PatchOffsetSpec {
  * also reading the bpm-sync byte.
  */
 /**
+ * Step values for LFO 1-5. Steps 1-8 sit in the LFO's own block (38 bytes per
+ * LFO); steps 9-64 sit in a later extension (112 bytes per LFO), which the
+ * device only reads when the ETCD magic bytes are present.
+ */
+function lfoStepPatchOffsets(): PatchOffsetSpec[] {
+  const out: PatchOffsetSpec[] = [];
+  for (let lfo = 1; lfo <= 5; lfo++) {
+    for (let step = 1; step <= 64; step++) {
+      const byte = step <= 8
+        ? 640 + (lfo - 1) * 38 + (step - 1) * 2
+        : 1770 + (lfo - 1) * 112 + (step - 9) * 2;
+      out.push({ name: `lfo${lfo}step${step}`, byte, enc: 'u16le', label: `LFO ${lfo} Step ${step}` });
+    }
+  }
+  return out;
+}
+
+/**
  * MOD MATRIX (32 rows) + MACRO (8 x 8 destinations) route regions.
  * Offsets from SysexPatchFormat.txt; encodings + the linear-index /
  * category value spaces established by the 1024-image flash-corpus
@@ -450,7 +468,7 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'env1sustain',        byte: 482, enc: 'u16le', label: 'Env 1 Sustain' },
   { name: 'env1releasesyncoff', byte: 484, enc: 'u16le', label: 'Env 1 Release (collapsed slot)' },
   { name: 'env1bpmsync',        byte: 486, enc: 'u8',    label: 'Env 1 BPM Sync' },
-  { name: 'env1delaysyncoff',   byte: 488, enc: 'u16le', label: 'Env 1 Delay (collapsed slot)' },
+  { name: 'env1delaysyncoff',   byte: 488, enc: 'u16le_raw', label: 'Env 1 Delay (collapsed slot)' },
   { name: 'env1holdsyncoff',    byte: 490, enc: 'u16le', label: 'Env 1 Hold (collapsed slot)' },
   { name: 'env1atkcurve',       byte: 492, enc: 's8',    label: 'Env 1 Attack Curve' },
   { name: 'env1deccurve',       byte: 494, enc: 's8',    label: 'Env 1 Decay Curve' },
@@ -475,8 +493,8 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'env2releasesyncoff', byte: 512, enc: 'u16le', label: 'Env 2 Release (collapsed slot)' },
   { name: 'env2releasesyncon',  byte: 512, enc: 'u16le', label: 'Env 2 Release (collapsed slot, sync-on)' },
   { name: 'env2bpmsync',        byte: 514, enc: 'u8',    label: 'Env 2 BPM Sync' },
-  { name: 'env2delaysyncoff',   byte: 516, enc: 'u16le', label: 'Env 2 Delay (collapsed slot)' },
-  { name: 'env2delaysyncon',    byte: 516, enc: 'u16le', label: 'Env 2 Delay (collapsed slot, sync-on)' },
+  { name: 'env2delaysyncoff',   byte: 516, enc: 'u16le_raw', label: 'Env 2 Delay (collapsed slot)' },
+  { name: 'env2delaysyncon',    byte: 516, enc: 'u16le_raw', label: 'Env 2 Delay (collapsed slot, sync-on)' },
   { name: 'env2holdsyncoff',    byte: 518, enc: 'u16le', label: 'Env 2 Hold (collapsed slot)' },
   { name: 'env2holdsyncon',     byte: 518, enc: 'u16le', label: 'Env 2 Hold (collapsed slot, sync-on)' },
   { name: 'env2atkcurve',       byte: 520, enc: 's8',    label: 'Env 2 Attack Curve' },
@@ -501,8 +519,8 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'env3releasesyncoff', byte: 540, enc: 'u16le', label: 'Env 3 Release (collapsed slot)' },
   { name: 'env3releasesyncon',  byte: 540, enc: 'u16le', label: 'Env 3 Release (collapsed slot, sync-on)' },
   { name: 'env3bpmsync',        byte: 542, enc: 'u8',    label: 'Env 3 BPM Sync' },
-  { name: 'env3delaysyncoff',   byte: 544, enc: 'u16le', label: 'Env 3 Delay (collapsed slot)' },
-  { name: 'env3delaysyncon',    byte: 544, enc: 'u16le', label: 'Env 3 Delay (collapsed slot, sync-on)' },
+  { name: 'env3delaysyncoff',   byte: 544, enc: 'u16le_raw', label: 'Env 3 Delay (collapsed slot)' },
+  { name: 'env3delaysyncon',    byte: 544, enc: 'u16le_raw', label: 'Env 3 Delay (collapsed slot, sync-on)' },
   { name: 'env3holdsyncoff',    byte: 546, enc: 'u16le', label: 'Env 3 Hold (collapsed slot)' },
   { name: 'env3holdsyncon',     byte: 546, enc: 'u16le', label: 'Env 3 Hold (collapsed slot, sync-on)' },
   { name: 'env3atkcurve',       byte: 548, enc: 's8',    label: 'Env 3 Attack Curve' },
@@ -522,8 +540,8 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'env4releasesyncoff', byte: 568, enc: 'u16le', label: 'Env 4 Release (collapsed slot)' },
   { name: 'env4releasesyncon',  byte: 568, enc: 'u16le', label: 'Env 4 Release (collapsed slot, sync-on)' },
   { name: 'env4bpmsync',        byte: 570, enc: 'u8',    label: 'Env 4 BPM Sync' },
-  { name: 'env4delaysyncoff',   byte: 572, enc: 'u16le', label: 'Env 4 Delay (collapsed slot)' },
-  { name: 'env4delaysyncon',    byte: 572, enc: 'u16le', label: 'Env 4 Delay (collapsed slot, sync-on)' },
+  { name: 'env4delaysyncoff',   byte: 572, enc: 'u16le_raw', label: 'Env 4 Delay (collapsed slot)' },
+  { name: 'env4delaysyncon',    byte: 572, enc: 'u16le_raw', label: 'Env 4 Delay (collapsed slot, sync-on)' },
   { name: 'env4holdsyncoff',    byte: 574, enc: 'u16le', label: 'Env 4 Hold (collapsed slot)' },
   { name: 'env4holdsyncon',     byte: 574, enc: 'u16le', label: 'Env 4 Hold (collapsed slot, sync-on)' },
   { name: 'env4atkcurve',       byte: 576, enc: 's8',    label: 'Env 4 Attack Curve' },
@@ -543,8 +561,8 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'env5releasesyncoff', byte: 596, enc: 'u16le', label: 'Env 5 Release (collapsed slot)' },
   { name: 'env5releasesyncon',  byte: 596, enc: 'u16le', label: 'Env 5 Release (collapsed slot, sync-on)' },
   { name: 'env5bpmsync',        byte: 598, enc: 'u8',    label: 'Env 5 BPM Sync' },
-  { name: 'env5delaysyncoff',   byte: 600, enc: 'u16le', label: 'Env 5 Delay (collapsed slot)' },
-  { name: 'env5delaysyncon',    byte: 600, enc: 'u16le', label: 'Env 5 Delay (collapsed slot, sync-on)' },
+  { name: 'env5delaysyncoff',   byte: 600, enc: 'u16le_raw', label: 'Env 5 Delay (collapsed slot)' },
+  { name: 'env5delaysyncon',    byte: 600, enc: 'u16le_raw', label: 'Env 5 Delay (collapsed slot, sync-on)' },
   { name: 'env5holdsyncoff',    byte: 602, enc: 'u16le', label: 'Env 5 Hold (collapsed slot)' },
   { name: 'env5holdsyncon',     byte: 602, enc: 'u16le', label: 'Env 5 Hold (collapsed slot, sync-on)' },
   { name: 'env5atkcurve',       byte: 604, enc: 's8',    label: 'Env 5 Attack Curve' },
@@ -565,11 +583,11 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'lfo1ratesyncon',     byte: 620, enc: 'u16le', label: 'LFO 1 Rate (collapsed slot, sync-on)' },
   { name: 'lfo1bpmsync',        byte: 622, enc: 'u8',    label: 'LFO 1 BPM Sync' },
   { name: 'lfo1trigsync',       byte: 624, enc: 'u8',    label: 'LFO 1 Trig Sync' },
-  { name: 'lfo1delaysyncoff',   byte: 626, enc: 'u16le', label: 'LFO 1 Delay (collapsed slot)' },
-  { name: 'lfo1delaysyncon',    byte: 626, enc: 'u16le', label: 'LFO 1 Delay (collapsed slot, sync-on)' },
-  { name: 'lfo1fadeinsyncoff',  byte: 628, enc: 'u16le', label: 'LFO 1 Fade In (collapsed slot)' },
-  { name: 'lfo1fadeinsyncon',   byte: 628, enc: 'u16le', label: 'LFO 1 Fade In (collapsed slot, sync-on)' },
-  { name: 'lfo1phase',          byte: 630, enc: 'u16le', label: 'LFO 1 Phase' },
+  { name: 'lfo1delaysyncoff',   byte: 626, enc: 'u16le_raw', label: 'LFO 1 Delay (collapsed slot)' },
+  { name: 'lfo1delaysyncon',    byte: 626, enc: 'u16le_raw', label: 'LFO 1 Delay (collapsed slot, sync-on)' },
+  { name: 'lfo1fadeinsyncoff',  byte: 628, enc: 'u16le_raw', label: 'LFO 1 Fade In (collapsed slot)' },
+  { name: 'lfo1fadeinsyncon',   byte: 628, enc: 'u16le_raw', label: 'LFO 1 Fade In (collapsed slot, sync-on)' },
+  { name: 'lfo1phase',          byte: 630, enc: 'u16le_raw', label: 'LFO 1 Phase' },
   { name: 'lfo1level',          byte: 632, enc: 'u16le', label: 'LFO 1 Level' },
   { name: 'lfo1steps',          byte: 634, enc: 'u8',    label: 'LFO 1 Steps' },
   { name: 'lfo1smooth',         byte: 636, enc: 'u8',    label: 'LFO 1 Smooth' },
@@ -579,19 +597,17 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   // Session 49: founder hit "errors setting lfo 2, this is a must-have,
   // they should have access to all". 38-byte stride from lfo1.
   // Spec confirms: lfo2 wave at 656, lfo3 at 694, lfo4 at 732, lfo5 at 770.
-  // Per-LFO step arrays (16 or 64 entries depending on wave) are
-  // documented in spec at offsets 1770/1882/.../2338 — NOT added here
-  // (large param count; founder didn't ask for them).
+  // Step values live in two runs per LFO; see `lfoStepPatchOffsets()`.
   { name: 'lfo2wave',           byte: 656, enc: 'u8',    label: 'LFO 2 Wave' },
   { name: 'lfo2ratesyncoff',    byte: 658, enc: 'u16le', label: 'LFO 2 Rate (collapsed slot)' },
   { name: 'lfo2ratesyncon',     byte: 658, enc: 'u16le', label: 'LFO 2 Rate (collapsed slot, sync-on)' },
   { name: 'lfo2bpmsync',        byte: 660, enc: 'u8',    label: 'LFO 2 BPM Sync' },
   { name: 'lfo2trigsync',       byte: 662, enc: 'u8',    label: 'LFO 2 Trig Sync' },
-  { name: 'lfo2delaysyncoff',   byte: 664, enc: 'u16le', label: 'LFO 2 Delay (collapsed slot)' },
-  { name: 'lfo2delaysyncon',    byte: 664, enc: 'u16le', label: 'LFO 2 Delay (collapsed slot, sync-on)' },
-  { name: 'lfo2fadeinsyncoff',  byte: 666, enc: 'u16le', label: 'LFO 2 Fade In (collapsed slot)' },
-  { name: 'lfo2fadeinsyncon',   byte: 666, enc: 'u16le', label: 'LFO 2 Fade In (collapsed slot, sync-on)' },
-  { name: 'lfo2phase',          byte: 668, enc: 'u16le', label: 'LFO 2 Phase' },
+  { name: 'lfo2delaysyncoff',   byte: 664, enc: 'u16le_raw', label: 'LFO 2 Delay (collapsed slot)' },
+  { name: 'lfo2delaysyncon',    byte: 664, enc: 'u16le_raw', label: 'LFO 2 Delay (collapsed slot, sync-on)' },
+  { name: 'lfo2fadeinsyncoff',  byte: 666, enc: 'u16le_raw', label: 'LFO 2 Fade In (collapsed slot)' },
+  { name: 'lfo2fadeinsyncon',   byte: 666, enc: 'u16le_raw', label: 'LFO 2 Fade In (collapsed slot, sync-on)' },
+  { name: 'lfo2phase',          byte: 668, enc: 'u16le_raw', label: 'LFO 2 Phase' },
   { name: 'lfo2level',          byte: 670, enc: 'u16le', label: 'LFO 2 Level' },
   { name: 'lfo2steps',          byte: 672, enc: 'u8',    label: 'LFO 2 Steps' },
   { name: 'lfo2smooth',         byte: 674, enc: 'u8',    label: 'LFO 2 Smooth' },
@@ -603,11 +619,11 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'lfo3ratesyncon',     byte: 696, enc: 'u16le', label: 'LFO 3 Rate (collapsed slot, sync-on)' },
   { name: 'lfo3bpmsync',        byte: 698, enc: 'u8',    label: 'LFO 3 BPM Sync' },
   { name: 'lfo3trigsync',       byte: 700, enc: 'u8',    label: 'LFO 3 Trig Sync' },
-  { name: 'lfo3delaysyncoff',   byte: 702, enc: 'u16le', label: 'LFO 3 Delay (collapsed slot)' },
-  { name: 'lfo3delaysyncon',    byte: 702, enc: 'u16le', label: 'LFO 3 Delay (collapsed slot, sync-on)' },
-  { name: 'lfo3fadeinsyncoff',  byte: 704, enc: 'u16le', label: 'LFO 3 Fade In (collapsed slot)' },
-  { name: 'lfo3fadeinsyncon',   byte: 704, enc: 'u16le', label: 'LFO 3 Fade In (collapsed slot, sync-on)' },
-  { name: 'lfo3phase',          byte: 706, enc: 'u16le', label: 'LFO 3 Phase' },
+  { name: 'lfo3delaysyncoff',   byte: 702, enc: 'u16le_raw', label: 'LFO 3 Delay (collapsed slot)' },
+  { name: 'lfo3delaysyncon',    byte: 702, enc: 'u16le_raw', label: 'LFO 3 Delay (collapsed slot, sync-on)' },
+  { name: 'lfo3fadeinsyncoff',  byte: 704, enc: 'u16le_raw', label: 'LFO 3 Fade In (collapsed slot)' },
+  { name: 'lfo3fadeinsyncon',   byte: 704, enc: 'u16le_raw', label: 'LFO 3 Fade In (collapsed slot, sync-on)' },
+  { name: 'lfo3phase',          byte: 706, enc: 'u16le_raw', label: 'LFO 3 Phase' },
   { name: 'lfo3level',          byte: 708, enc: 'u16le', label: 'LFO 3 Level' },
   { name: 'lfo3steps',          byte: 710, enc: 'u8',    label: 'LFO 3 Steps' },
   { name: 'lfo3smooth',         byte: 712, enc: 'u8',    label: 'LFO 3 Smooth' },
@@ -619,11 +635,11 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'lfo4ratesyncon',     byte: 734, enc: 'u16le', label: 'LFO 4 Rate (collapsed slot, sync-on)' },
   { name: 'lfo4bpmsync',        byte: 736, enc: 'u8',    label: 'LFO 4 BPM Sync' },
   { name: 'lfo4trigsync',       byte: 738, enc: 'u8',    label: 'LFO 4 Trig Sync' },
-  { name: 'lfo4delaysyncoff',   byte: 740, enc: 'u16le', label: 'LFO 4 Delay (collapsed slot)' },
-  { name: 'lfo4delaysyncon',    byte: 740, enc: 'u16le', label: 'LFO 4 Delay (collapsed slot, sync-on)' },
-  { name: 'lfo4fadeinsyncoff',  byte: 742, enc: 'u16le', label: 'LFO 4 Fade In (collapsed slot)' },
-  { name: 'lfo4fadeinsyncon',   byte: 742, enc: 'u16le', label: 'LFO 4 Fade In (collapsed slot, sync-on)' },
-  { name: 'lfo4phase',          byte: 744, enc: 'u16le', label: 'LFO 4 Phase' },
+  { name: 'lfo4delaysyncoff',   byte: 740, enc: 'u16le_raw', label: 'LFO 4 Delay (collapsed slot)' },
+  { name: 'lfo4delaysyncon',    byte: 740, enc: 'u16le_raw', label: 'LFO 4 Delay (collapsed slot, sync-on)' },
+  { name: 'lfo4fadeinsyncoff',  byte: 742, enc: 'u16le_raw', label: 'LFO 4 Fade In (collapsed slot)' },
+  { name: 'lfo4fadeinsyncon',   byte: 742, enc: 'u16le_raw', label: 'LFO 4 Fade In (collapsed slot, sync-on)' },
+  { name: 'lfo4phase',          byte: 744, enc: 'u16le_raw', label: 'LFO 4 Phase' },
   { name: 'lfo4level',          byte: 746, enc: 'u16le', label: 'LFO 4 Level' },
   { name: 'lfo4steps',          byte: 748, enc: 'u8',    label: 'LFO 4 Steps' },
   { name: 'lfo4smooth',         byte: 750, enc: 'u8',    label: 'LFO 4 Smooth' },
@@ -635,15 +651,34 @@ export const PATCH_OFFSETS: readonly PatchOffsetSpec[] = [
   { name: 'lfo5ratesyncon',     byte: 772, enc: 'u16le', label: 'LFO 5 Rate (collapsed slot, sync-on)' },
   { name: 'lfo5bpmsync',        byte: 774, enc: 'u8',    label: 'LFO 5 BPM Sync' },
   { name: 'lfo5trigsync',       byte: 776, enc: 'u8',    label: 'LFO 5 Trig Sync' },
-  { name: 'lfo5delaysyncoff',   byte: 778, enc: 'u16le', label: 'LFO 5 Delay (collapsed slot)' },
-  { name: 'lfo5delaysyncon',    byte: 778, enc: 'u16le', label: 'LFO 5 Delay (collapsed slot, sync-on)' },
-  { name: 'lfo5fadeinsyncoff',  byte: 780, enc: 'u16le', label: 'LFO 5 Fade In (collapsed slot)' },
-  { name: 'lfo5fadeinsyncon',   byte: 780, enc: 'u16le', label: 'LFO 5 Fade In (collapsed slot, sync-on)' },
-  { name: 'lfo5phase',          byte: 782, enc: 'u16le', label: 'LFO 5 Phase' },
+  { name: 'lfo5delaysyncoff',   byte: 778, enc: 'u16le_raw', label: 'LFO 5 Delay (collapsed slot)' },
+  { name: 'lfo5delaysyncon',    byte: 778, enc: 'u16le_raw', label: 'LFO 5 Delay (collapsed slot, sync-on)' },
+  { name: 'lfo5fadeinsyncoff',  byte: 780, enc: 'u16le_raw', label: 'LFO 5 Fade In (collapsed slot)' },
+  { name: 'lfo5fadeinsyncon',   byte: 780, enc: 'u16le_raw', label: 'LFO 5 Fade In (collapsed slot, sync-on)' },
+  { name: 'lfo5phase',          byte: 782, enc: 'u16le_raw', label: 'LFO 5 Phase' },
   { name: 'lfo5level',          byte: 784, enc: 'u16le', label: 'LFO 5 Level' },
   { name: 'lfo5steps',          byte: 786, enc: 'u8',    label: 'LFO 5 Steps' },
   { name: 'lfo5smooth',         byte: 788, enc: 'u8',    label: 'LFO 5 Smooth' },
   { name: 'lfo5oneshot',        byte: 790, enc: 'u8',    label: 'LFO 5 One Shot' },
+
+  // -------- LFO step values (bytes 640-806 and 1770-2328) --------
+  ...lfoStepPatchOffsets(),
+
+  // -------- Arpeggiator (bytes 810-832) --------
+  // Offsets from Edisyn's patch layout. The factory INIT buffer holds a legal
+  // value at every one: division 1/16, swing 50, gate 50, octave 1, phrase 1.
+  { name: 'arpdivision',        byte: 810, enc: 'u8',    label: 'Arp Division' },
+  { name: 'arpswing',           byte: 812, enc: 'u8',    label: 'Arp Swing' },
+  { name: 'arpgate',            byte: 814, enc: 'u8',    label: 'Arp Gate' },
+  { name: 'arpoctmode',         byte: 816, enc: 'u8',    label: 'Arp Octave Mode' },
+  { name: 'arpoctave',          byte: 818, enc: 'u8',    label: 'Arp Octave' },
+  { name: 'arpmode',            byte: 820, enc: 'u8',    label: 'Arp Mode' },
+  { name: 'arplength',          byte: 822, enc: 'u8',    label: 'Arp Length' },
+  { name: 'arptaptrig',         byte: 824, enc: 'u8',    label: 'Arp Tap Trig' },
+  { name: 'arpphrase',          byte: 826, enc: 'u8',    label: 'Arp Phrase' },
+  { name: 'arpratchet',         byte: 828, enc: 'u8',    label: 'Arp Ratchet' },
+  { name: 'arpchance',          byte: 830, enc: 'u8',    label: 'Arp Chance' },
+  { name: 'arpenable',          byte: 832, enc: 'u8',    label: 'Arp Enable' },
 
   // -------- Mod matrix + macro routes (bytes 838-1605) --------
   ...matrixPatchOffsets(),

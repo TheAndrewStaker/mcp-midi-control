@@ -40,7 +40,7 @@ synth param on Synth 2.
 
 ## Deferred (addressable, data-only follow-on, not yet registered)
 
-- **LFO toggle bus** (NRPN 0:122 packed flags + 0:123 fade mode): lfo1/lfo2 one-shot / key-sync / common-sync / delay-trigger / fade-mode. Needs a shared-NRPN enum-bus addr kind (8 toggles emit disjoint value windows into one NRPN), so it is a small codec touch, not pure data.
+- **LFO fade mode** (NRPN 0:123, LFO 1 values 0-3, LFO 2 values 4-7). The other LFO switches on NRPN 0:122 (one shot, key sync, common sync, delay trigger) are registered as `lfo1.*` / `lfo2.*`.
 _(The audio-input table moved out of this section on 2026-07-25: its channel is ch16, hardware-confirmed, and it is registered. See the table above.)_
 
 ## Physical-only: no MIDI path (cannot be driven remotely)
