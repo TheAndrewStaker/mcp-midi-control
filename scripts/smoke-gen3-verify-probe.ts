@@ -18,7 +18,8 @@
  * Run: npx tsx scripts/smoke-gen3-verify-probe.ts
  */
 import { mockConnect, type MidiConnection } from '@mcp-midi-control/core/midi/transport.js';
-import { packValue16, pack5Septet32, decode5SeptetFloat32 } from 'fractal-midi/gen3/axe-fx-iii';
+import { packValue16, pack5Septet32, decode5SeptetFloat32, buildSelectCell } from 'fractal-midi/gen3/axe-fx-iii';
+import { buildGen3GridLayoutFrame } from '../packages/fractal-gen3/dist/simResponders.js';
 import { fractalChecksum } from 'fractal-midi/shared';
 import { runVerifyProbe } from '@mcp-midi-control/server-all/cli/gen3-verify-probe-core.js';
 
@@ -37,12 +38,28 @@ const _f32 = new Float32Array(1);
 const _u32 = new Uint32Array(_f32.buffer);
 const floatSeptets = (norm: number): number[] => { _f32[0] = norm; return pack5Septet32(_u32[0]); };
 
-interface MockOpts { rejectFn?: number; reflect?: boolean; emitEcho?: boolean }
+interface MockOpts {
+  rejectFn?: number; reflect?: boolean; emitEcho?: boolean;
+  /** Ignore the sub=0x30 cell-select, so an insert lands at the edit cursor (issue #27). */
+  ignoreSelect?: boolean;
+}
+
+// The mock's grid: 6 rows x 14 cols, the Reverb at r2c5, and the edit cursor
+// parked ON the Reverb, so an insert without a cell-select replaces it.
+const ROWS = 6;
+const COLS = 14;
+const REVERB_CELL = '2,5';
+const selectByFrame = new Map<string, string>();
+for (let r = 1; r <= ROWS; r++) for (let c = 1; c <= COLS; c++) {
+  selectByFrame.set(buildSelectCell({ row: r, col: c, rows: ROWS }, MODEL).join(','), `${r},${c}`);
+}
 
 function makeDevice(opts: MockOpts): MidiConnection & { sent: number[][] } {
   const reflect = opts.reflect !== false;
   const state = new Map<string, number>([[`${REVERB}:0`, 10000], [`${REVERB}:10`, 16]]);
-  const placed = new Set<number>([REVERB]);
+  const grid = new Map<string, number>([[REVERB_CELL, REVERB]]);
+  let cursor = REVERB_CELL;
+  const placedIds = (): Set<number> => new Set(grid.values());
 
   const burst = (eff: number, items: number): number[][] => {
     const vals = Array.from({ length: items }, (_, i) => state.get(`${eff}:${i}`) ?? 0);
@@ -67,11 +84,11 @@ function makeDevice(opts: MockOpts): MidiConnection & { sent: number[][] } {
       // gates the reverb tests AND set_block (before/after placement) on this
       // list, so it must reflect `placed` live — after the sub=0x32 insert of
       // Drive (118), the fresh 0x13 reply must include it.
-      return [env(0x13, [...placed].flatMap((id) => [...enc14(id), 0x40]))];
+      return [env(0x13, [...placedIds()].flatMap((id) => [...enc14(id), 0x40]))];
     }
     if (fn === 0x1f) {
       const eff = dec14(out[6], out[7]);
-      if (!placed.has(eff)) return [];
+      if (!placedIds().has(eff)) return [];
       return burst(eff, eff === REVERB ? REVERB_ITEMS : 4);
     }
     if (fn === 0x01) {
@@ -90,7 +107,14 @@ function makeDevice(opts: MockOpts): MidiConnection & { sent: number[][] } {
         if (reflect) state.set(`${eff}:${pid}`, Math.round(norm * 65535));
         return opts.emitEcho ? [echo(eff, pid, norm)] : [];
       }
-      if (sub === 0x32) { const e = dec14(out[8], out[9]); if (e !== 0) placed.add(e); return []; }
+      if (sub === 0x30) { if (!opts.ignoreSelect) cursor = selectByFrame.get(out.join(',')) ?? cursor; return []; }
+      if (sub === 0x32) { const e = dec14(out[8], out[9]); if (e === 0) grid.delete(cursor); else grid.set(cursor, e); return []; }
+      if (sub === 0x2e) {
+        return [buildGen3GridLayoutFrame(MODEL, [...grid].map(([kk, id]) => {
+          const [r, c] = kk.split(',').map(Number);
+          return { row: r - 1, col: c - 1, id, mask: 0 };
+        }))];
+      }
       return [];
     }
     if (fn === 0x0a) return []; // bypass accepted
@@ -151,6 +175,23 @@ async function main(): Promise<void> {
   const contNoReflect = r3.results.find((x) => x.tool === CONT_TOOL);
   check('continuous PASSes via echo when read-back does not move', contNoReflect?.status === 'pass', JSON.stringify(contNoReflect));
   conn3.close();
+
+  // Scenario 4 (issue #27): the unit ignores the cell-select, so the insert lands
+  // on the cursor and replaces the Reverb. The 0x13 list still shows a Drive,
+  // which 0.8.0 reported as PASS; the grid read-back must make it FAIL.
+  const conn4 = makeDevice({ reflect: true, emitEcho: true, ignoreSelect: true });
+  const r4 = await runVerifyProbe({ conn: conn4, modelByte: MODEL, gridRows: 6, label: 'FM9 (mock)', reverbIds: REVERB_IDS, timing: TIMING });
+  console.log('\nScenario 4 (insert lands on the cursor, replacing the Reverb):');
+  const sb4 = r4.results.find((x) => x.tool === 'set_block');
+  check('set_block FAILs when the Drive is not in the asked cell', sb4?.status === 'fail', JSON.stringify(sb4?.detail));
+  conn4.close();
+
+  // Scenario 1 again, checked at the wire: select before insert, Reverb untouched.
+  const sent1 = conn1.sent;
+  const iSel = sent1.findIndex((m) => m[4] === MODEL && m[5] === 0x01 && m[6] === 0x30);
+  const iIns = sent1.findIndex((m) => m[4] === MODEL && m[5] === 0x01 && m[6] === 0x32);
+  console.log('\nScenario 1, wire order:');
+  check('cell-select is sent before the insert', iSel >= 0 && iIns > iSel, `select ${iSel}, insert ${iIns}`);
 
   console.log('');
   if (failures.length === 0) {

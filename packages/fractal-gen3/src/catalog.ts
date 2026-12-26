@@ -37,6 +37,7 @@ import {
   normalizeLabel,
 } from 'fractal-midi/gen3/axe-fx-iii';
 import { type Param as AxeFxIIIParam } from 'fractal-midi/gen3/axe-fx-iii';
+import { FM3_CACHE_ENUM_NAMES } from 'fractal-midi/gen3/fm3';
 import { displayToWire, wireToDisplay, roundDisplay, spellTempoDivision } from 'fractal-midi/shared';
 
 export type { AxeFxIIIBlock, AxeFxIIIParam };
@@ -681,11 +682,27 @@ function buildParamSchema(
     deviceRange?.kind === 'enum' &&
     typeof deviceRange.enumCount === 'number' &&
     Array.from({ length: deviceRange.enumCount }, (_, i) => i).every((i) => deviceOverlayValues[i] !== undefined);
-  const enumValues = deviceRosterComplete
+  const enumValuesFromLayers = deviceRosterComplete
     ? { ...deviceOverlayValues }
     : deviceOverlayValues !== undefined || overlayValues !== undefined || sharedRoster !== undefined
       ? { ...(sharedRoster ?? {}), ...(overlayValues ?? {}), ...(deviceOverlayValues ?? {}) }
       : undefined;
+  // An OFF/ON switch this device leaves unnamed (issue #40: delay.killdry on an
+  // FM9 took only 0/1). When the device's own data says the selector has
+  // exactly two options (cache enumCount 2, or a roundtrip that stored only 0
+  // and 1 with no wider cache window) and the FM3's editor cache names the SAME
+  // symbol 0 = OFF, 1 = ON, name it OFF/ON here too. The ordinal is the SET
+  // value on every gen-3 model, so only the vocabulary is borrowed; the wire
+  // form (discrete, float32(ordinal)) does not change.
+  const fm3Names = FM3_CACHE_ENUM_NAMES[param.name];
+  const twoOptionSelector =
+    (deviceRange?.kind === 'enum' && deviceRange.enumCount === 2) ||
+    (deviceRange?.kind !== 'enum' && roundtripDiscreteOrdinals?.[param.name] === 1 &&
+      !(deviceRange?.kind === 'float' && deviceRange.displayMax > 1));
+  const siblingOffOn =
+    enumValuesFromLayers === undefined && twoOptionSelector && fm3Names !== undefined &&
+    Object.keys(fm3Names).length === 2 && fm3Names[0] === 'OFF' && fm3Names[1] === 'ON';
+  const enumValues: Record<number, string> | undefined = siblingOffOn ? { 0: 'OFF', 1: 'ON' } : enumValuesFromLayers;
 
   // Device-cache enum WITHOUT a correlated name table: the editor cache marks
   // this paramId enum (kind:'enum' + enumCount) but the AM4/XML/roster overlays

@@ -34,7 +34,8 @@
  * NOT evidence the block is in the preset — that run's reverb writes were
  * wire-acked but inaudible (the reverb was never placed). The probe therefore
  * reads the 0x13 placed-block list up front and gates the reverb tests and the
- * set_block test (before AND after placement) on it; pollBlock is kept only
+ * set_block skip on it (set_block's verdict itself comes from the live grid
+ * read, fn=0x01 sub=0x2E, cell by cell; issue #27); pollBlock is kept only
  * for VALUE read-back. If the 0x13 reply is absent/unparseable, the probe
  * falls back to the old poll-based detection and records a warning.
  *
@@ -62,6 +63,9 @@ import {
   buildSetScene,
   buildGetScene,
   buildSetGridCell,
+  buildSelectCell,
+  buildRequestGridLayout,
+  parseGen3GridLayout,
   buildStatusDump,
   buildSwitchPresetSysEx,
   buildQueryPatchName,
@@ -77,6 +81,8 @@ const REVERB_EFFECT_ID = 66;
 // cannot distinguish the fix. Music Hall = ordinal 45 is decisive.
 const REVERB_TYPE_GROUND_TRUTH = { ordinal: 45, name: 'Music Hall' };
 const DRIVE_EFFECT_ID = 118;
+
+interface GridCell { row: number; col: number; isShunt: boolean; effectId?: number }
 
 const POLL_WINDOW_MS = 400;
 const SET_ECHO_WINDOW_MS = 400;
@@ -205,6 +211,22 @@ export async function runVerifyProbe(opts: VerifyProbeOptions): Promise<VerifyRe
     // directly for FM3/FM9 too. Payload is `id_lo id_hi dd` triples.
     try {
       return new Set(parseStatusDumpResponse(frame, MODEL).map((e) => e.effectId));
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ── fn=0x01 sub=0x2E live grid read (1-based cells) ──────────────
+  const isGridReply = (f: number[]): boolean =>
+    f.length > 400 && f[0] === 0xf0 && f[1] === 0x00 && f[4] === MODEL && f[5] === 0x01 && f[6] === 0x2e;
+  async function readGrid(): Promise<GridCell[] | undefined> {
+    const frames = await sendAndCollect(buildRequestGridLayout(MODEL), queryMs, (fs) => fs.some(isGridReply));
+    const frame = frames.find(isGridReply);
+    if (!frame) return undefined;
+    try {
+      return parseGen3GridLayout(frame, MODEL).map((c) => ({
+        row: c.row + 1, col: c.col + 1, isShunt: c.isShunt, ...(c.isShunt ? {} : { effectId: c.effectId }),
+      }));
     } catch {
       return undefined;
     }
@@ -343,45 +365,66 @@ export async function runVerifyProbe(opts: VerifyProbeOptions): Promise<VerifyRe
           : 'accepted (no 0x64); scene-query reply not observed, so application is unconfirmed.',
       { sceneQueryReply: sceneQuery.map(toHex) });
 
-    // T5: set_block. Only run if our test cell's block type (Drive) is NOT
-    // already placed, so we never clear a block the user already had. Placement
-    // is judged by the 0x13 placed-block list both BEFORE (skip detection) and
-    // AFTER (did the insert land?) — a fn=0x1F poll answers even for unplaced
-    // blocks, so it can neither detect a pre-existing Drive nor confirm the
-    // placement (FM3 field test 2026-06-12). Poll fallback only when 0x13 is
-    // unavailable. Place a Drive, confirm via a FRESH 0x13, then clear it; the
-    // end-of-probe reload is the backstop.
+    // T5: set_block, the way the shipped set_block does it (issue #27): read the
+    // live grid (fn=0x01 sub=0x2E), sub=0x30 cell-select, sub=0x32 insert, read
+    // the grid back. The insert lands at the unit's edit CURSOR unless the
+    // select moves the cursor first, so an insert alone can replace whatever
+    // block the cursor sits on. PASS needs the grid read-back to show the Drive
+    // in the asked cell AND every other cell unchanged; the fn=0x13 list only
+    // says a Drive exists somewhere, which is how 0.8.0 reported a false PASS.
+    // Skips (sends nothing) when a Drive is already placed, the target cell is
+    // occupied, or the grid read is unavailable.
     const drivePlacedBefore = placed !== undefined
       ? placed.has(DRIVE_EFFECT_ID)
       : (await pollBlock(DRIVE_EFFECT_ID)) !== undefined;
+    const cell = { row: 1, col: gridRows === 6 ? 14 : 12, rows: gridRows };
+    const gridBefore = drivePlacedBefore ? undefined : await readGrid();
+    const occupant = gridBefore?.find((c) => c.row === cell.row && c.col === cell.col);
     if (drivePlacedBefore) {
       record('set_block', 'skipped', 'a Drive block is already in this preset (per the 0x13 status dump), so the placement test would risk clearing it. Load a preset without a Drive to test set_block.');
+    } else if (gridBefore === undefined) {
+      record('set_block', 'skipped', 'the unit did not answer the live grid read (fn=0x01 sub=0x2E), so a placement could not be checked cell by cell. Nothing was sent.');
+    } else if (occupant !== undefined) {
+      record('set_block', 'skipped', `the test cell r${cell.row}c${cell.col} already holds ${occupant.isShunt ? 'a shunt' : `effect ${occupant.effectId}`}. Load a preset with that cell empty to test set_block. Nothing was sent.`);
     } else {
-      const cell = { row: 1, col: gridRows === 6 ? 14 : 12, rows: gridRows };
+      const selectFrame = buildSelectCell(cell, MODEL);
       const insertFrame = buildSetGridCell({ ...cell, blockId: DRIVE_EFFECT_ID }, MODEL);
+      conn.send(selectFrame);
+      await sleep(15);
       const placeReply = await sendAndCollect(insertFrame, setMs);
       await sleep(settleMs);
-      const placedAfter = await readPlacedBlocks();
-      // Capture the post-placement 0x13 status dump raw bytes so the PASS verdict
-      // is byte-auditable from the report, not just asserted (workflow 2026-06-20).
-      const statusDumpAfter = lastStatusDumpFrame ? toHex(lastStatusDumpFrame) : undefined;
-      const drivePresent = placedAfter !== undefined
-        ? placedAfter.has(DRIVE_EFFECT_ID)
-        : (await pollBlock(DRIVE_EFFECT_ID)) !== undefined;
-      if (drivePresent) await sendAndCollect(buildSetGridCell({ ...cell, blockId: 0 }, MODEL), setMs); // clear only what we placed
+      const gridAfter = await readGrid();
+      const at = gridAfter?.find((c) => c.row === cell.row && c.col === cell.col);
+      const landed = at !== undefined && !at.isShunt && at.effectId === DRIVE_EFFECT_ID;
+      const key = (c: GridCell): string => `${c.row},${c.col}`;
+      const describe = (c: GridCell | undefined): string => c === undefined ? 'empty' : c.isShunt ? 'shunt' : `effect ${c.effectId}`;
+      const afterMap = new Map((gridAfter ?? []).map((c) => [key(c), c] as const));
+      const changed = gridAfter === undefined ? [] : gridBefore
+        .filter((c) => { const a = afterMap.get(key(c)); return a === undefined || a.isShunt !== c.isShunt || a.effectId !== c.effectId; })
+        .map((c) => `r${c.row}c${c.col}: ${describe(c)} -> ${describe(afterMap.get(key(c)))}`);
+      // Clear only a Drive we placed, in the cell we placed it; the end-of-probe reload is the backstop.
+      if (landed) {
+        conn.send(selectFrame);
+        await sleep(15);
+        await sendAndCollect(buildSetGridCell({ ...cell, blockId: 0 }, MODEL), setMs);
+      }
       const placeRejected = placeReply.some((f) => f[5] === 0x64);
-      const confirmSource = placedAfter !== undefined ? 'the 0x13 status dump' : 'a poll (0x13 unavailable — weak evidence)';
-      record('set_block', placeRejected ? 'fail' : (drivePresent ? 'pass' : 'fail'),
+      const pass = !placeRejected && gridAfter !== undefined && landed && changed.length === 0;
+      record('set_block', pass ? 'pass' : 'fail',
         placeRejected ? 'device REJECTED set_block (0x64).'
-          : drivePresent ? `placed Drive at r${cell.row}c${cell.col} and ${confirmSource} then listed it. Block placement lands.` : `sent the insert but ${confirmSource} did not list a Drive (cell may have been occupied, or placement was not applied).`,
+          : gridAfter === undefined ? 'sent select + insert, but the unit did not answer the grid read-back, so the placement is unconfirmed.'
+            : !landed ? `sent select + insert, but the grid read-back shows ${describe(at)} at r${cell.row}c${cell.col}, not a Drive.${changed.length ? ` Other cells changed: ${changed.join('; ')}.` : ''}`
+              : changed.length ? `the Drive landed at r${cell.row}c${cell.col}, but other cells changed too: ${changed.join('; ')}. The insert disturbed the preset.`
+                : `placed Drive at r${cell.row}c${cell.col}: the grid read-back shows it there and every other cell unchanged. Block placement lands.`,
         {
           cell,
-          // Byte-auditable evidence: the insert frame we sent, any reply to it,
-          // and the post-placement 0x13 status dump that lists (or doesn't) the
-          // Drive. Lets the verdict be re-derived from the report, not trusted.
+          // Byte-auditable evidence: the frames we sent, any reply to the insert,
+          // and the grid before and after, so the verdict can be re-derived.
+          select_frame: toHex(selectFrame),
           insert_frame: toHex(insertFrame),
           insert_reply: placeReply.map((f) => toHex(f)),
-          status_dump_after: statusDumpAfter,
+          grid_before: gridBefore.map((c) => `r${c.row}c${c.col}=${describe(c)}`),
+          grid_after: gridAfter?.map((c) => `r${c.row}c${c.col}=${describe(c)}`),
         });
     }
 

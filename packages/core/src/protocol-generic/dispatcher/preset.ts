@@ -292,10 +292,19 @@ export function applyTypeKnobApplicabilityPreflight(
           ? ` (… ${perKnob.compatible_types.length - head.length} more)`
           : '';
         dropsForSlot.push({ channel, knob: knobName });
+        // Class-A amps have no Presence: the panel shows High Cut in its place
+        // (issue #40, FM9: amp.pahicut read 3.82 with the panel at 3.82 on
+        // "Class-A 30W Brilliant"). Point there when this type exposes pahicut.
+        const highCutHint =
+          knobName === 'presence' && /class-a/i.test(typeValue) &&
+          descriptor.blocks[slot.block_type]?.params['pahicut'] !== undefined &&
+          findCompatibleTypes({ block: slot.block_type, params: ['pahicut'] }).compatible_types.includes(typeValue)
+            ? ` On Class-A models the knob in Presence's place is High Cut: set ${slot.block_type}.pahicut instead.`
+            : '';
         warnings.push({
           slot_index: i,
           path: `slots[${i}].params${where}.${knobName}`,
-          info: `${slot.block_type}.${knobName} is not exposed by ${slot.block_type}.type="${typeValue}" on ${descriptor.display_name}. The write was suppressed by apply_preset pre-flight (the device would have silently no-op'd it). Pick a type that exposes ${knobName} (e.g. ${head.join(', ')}${more}) or call find_compatible_types({block:"${slot.block_type}", params:["${knobName}"]}) for the full list.`,
+          info: `${slot.block_type}.${knobName} is not exposed by ${slot.block_type}.type="${typeValue}" on ${descriptor.display_name}. The write was suppressed by apply_preset pre-flight (the device would have silently no-op'd it).${highCutHint} Pick a type that exposes ${knobName} (e.g. ${head.join(', ')}${more}) or call find_compatible_types({block:"${slot.block_type}", params:["${knobName}"]}) for the full list.`,
           level: 'warning',
           dropped_param: knobName,
           reason: `${slot.block_type}.type="${typeValue}" does not expose ${knobName} on ${descriptor.display_name}.`,

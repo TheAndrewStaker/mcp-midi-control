@@ -118,11 +118,12 @@ Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
 **Tier: SESSION | ~5 minutes | writes to the working buffer, self-restoring | unlocks: `set_block` placement**
 
 Set-by-name, `set_bypass` and `switch_scene` are confirmed (issue #25). What a
-new run on 0.9.1 or later still settles is `set_block`: under 0.8.0 the probe
-reported a pass while the block replaced the one at the cursor, 0.9.0 sends a
-cell-select before every insert, and 0.9.1 lets `set_block` place every III grid
-block (issue #35). Check the grid in Axe-Edit III, not
-only the probe's verdict.
+new run on 0.10.3 or later still settles is `set_block`: under 0.8.0 the probe
+reported a pass while the block replaced the one at the cursor (issue #27). Since
+0.10.3 the probe does what `set_block` does: it sends a cell-select before the
+insert, and passes only when the live grid read-back shows the Drive in the
+asked cell (row 1, column 14) and every other cell unchanged. Check the grid in
+Axe-Edit III as well.
 
 Quit Axe-Edit III first, then:
 
@@ -132,7 +133,7 @@ Quit Axe-Edit III first, then:
 
 Load a preset that **has a Reverb block and no Drive block** before you start:
 the probe skips the reverb tests if no reverb is placed, and skips the placement
-test if a Drive is already there.
+test if a Drive is already there or row 1, column 14 is occupied.
 
 Self-restoring: it never saves, it records your active preset number first and
 reloads it at the end and on Ctrl-C, which discards every working-buffer change.
