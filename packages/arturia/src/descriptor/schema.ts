@@ -7,7 +7,8 @@
  *
  *   - PRESET params, driven by MIDI CC. Display-first as **0..100**, the scale
  *     the MicroFreak's own panel uses for its continuous controls, encoded to
- *     the 0..127 CC range at the boundary. WRITE-ONLY (see reader.ts).
+ *     the 0..127 CC range at the boundary. Read back over
+ *     SysEx where the live table is known (see reader.ts).
  *   - GLOBAL / Utility params under the `system` block, driven by SysEx. These
  *     are readable AND writable.
  *
@@ -90,7 +91,7 @@ function globalParam(g: FreakGlobal): ParamSchema {
   if (g.values !== undefined) {
     const values = g.values;
     const table: Record<number, string> = {};
-    values.forEach((v, i) => { table[i] = v; });
+    values.forEach((v, i) => { if (v !== undefined) table[i] = v; });
     return {
       display_name: g.label,
       unit: 'enum',
@@ -99,9 +100,9 @@ function globalParam(g: FreakGlobal): ParamSchema {
       encode: (display: number | string): number => {
         if (typeof display === 'number') return display;
         const s = display.trim().toLowerCase();
-        const i = values.findIndex((v) => v.toLowerCase() === s);
+        const i = values.findIndex((v) => v?.toLowerCase() === s);
         if (i === -1) {
-          throw new Error(`${g.param}: expected one of ${values.join(' / ')}, got "${display}"`);
+          throw new Error(`${g.param}: expected one of ${values.filter((v) => v !== undefined).join(' / ')}, got "${display}"`);
         }
         return i;
       },

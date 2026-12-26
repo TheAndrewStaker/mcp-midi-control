@@ -48,6 +48,45 @@ export const MICROFREAK_CCS: readonly FreakCc[] = [
   { block: 'keyboard', param: 'hold', cc: 64, label: 'Keyboard Hold (toggle)', toggle: true },
 ];
 
+/**
+ * Live-table address of each CC-driven parameter, from kmorrill/freakout (MIT):
+ * its author sent distinct CC values and read which words moved. Two parameters
+ * are left out. `filter.amount` is a bipolar knob whose raw scale is not
+ * documented, and `keyboard.hold` (CC 64) changed no live word there.
+ */
+export const MICROFREAK_LIVE_ADDRESSES: Readonly<Record<string, number>> = {
+  'oscillator.type': 0x0000,
+  'oscillator.wave': 0x0001,
+  'oscillator.timbre': 0x0003,
+  'oscillator.shape': 0x0005,
+  'filter.cutoff': 0x0101,
+  'filter.resonance': 0x0102,
+  'envelope.attack': 0x000b,
+  'envelope.decay': 0x000c,
+  'envelope.sustain': 0x000d,
+  'cycling_env.rise': 0x0104,
+  'cycling_env.fall': 0x0106,
+  'cycling_env.hold': 0x0107,
+  'cycling_env.amount': 0x0109,
+  'lfo.rate_free': 0x040c,
+  'lfo.rate_sync': 0x040b,
+  'arp.rate_free': 0x030b,
+  'arp.rate_sync': 0x030a,
+  'keyboard.glide': 0x010a,
+  'keyboard.spice': 0x030e,
+};
+
+/**
+ * Firmware 5 engines by live-word position: word = round(index * 32767 / 22).
+ * Knob order differs (Vocoder is last on the knob), so a CC value for the type
+ * can't be worked out from this list.
+ */
+export const MICROFREAK_ENGINES: readonly (string | undefined)[] = [
+  undefined, 'BasicWaves', 'SuperWave', 'Wavetable', 'Harmo', 'KarplusStr', 'V.Analog', 'Waveshaper',
+  'Two Op. FM', 'Formant', 'Chords', 'Speech', 'Modal', 'Noise', 'Vocoder', 'Bass', 'SawX', 'Harm',
+  'WaveUser', 'Sample', 'Scan Grains', 'Cloud Grains', 'Hit Grains',
+];
+
 /** `Output dest` values that keep the USB transport alive. */
 export const OUTPUT_DEST_USB_ALIVE: ReadonlySet<number> = new Set([1, 5]);
 
@@ -65,8 +104,8 @@ export const OUTPUT_DEST_DIN_ALIVE: ReadonlySet<number> = new Set([4, 5]);
 /**
  * `MIDI Thru` values that keep the DIN leg relaying: On (1) only.
  *
- * NECESSARY, NOT SUFFICIENT. `Utility > MIDI > Merge` gates the same leg and has
- * no known SysEx param id, so a synth reading `midi_thru = On` and
+ * NECESSARY, NOT SUFFICIENT. `Utility > MIDI > Merge` (`midi_merge`) gates the
+ * same leg, so a synth reading `midi_thru = On` and
  * `output_dest = 5` can still relay nothing. Every `din_alive` set on this device
  * states what the READABLE globals allow, never that the leg is actually live.
  */
@@ -81,10 +120,9 @@ export const MIDI_THRU_DIN_ALIVE: ReadonlySet<number> = new Set([1]);
  * neighbour-inference is useless because the ids are scattered rather than
  * grouped by menu section.
  *
- * NOT EXHAUSTIVE, and one absence matters. `Utility > MIDI > Merge` is missing
- * because its param id has never been identified, and Merge gates the same 5-pin
- * MIDI Out that `midi_thru` and `output_dest` gate. So this table is what the
- * server can SEE of the DIN leg, not everything that governs it.
+ * The one exception is `midi_merge`, whose id and values come from
+ * kmorrill/freakout. The ids of the other eight agree with that project's
+ * table. NOT EXHAUSTIVE: it lists 43 globals.
  */
 export const MICROFREAK_GLOBALS: readonly FreakGlobal[] = [
   {
@@ -130,6 +168,12 @@ export const MICROFREAK_GLOBALS: readonly FreakGlobal[] = [
       + 'a downstream VE-500. Turning it back off silences that leg, and nothing in a '
       + 'read over USB would show it.',
   },
+  {
+    param: 'midi_merge', id: 0x3c, label: 'MIDI Merge',
+    values: [undefined, 'USB+KBD', 'MIDI+KBD', 'MIDI+USB+KBD'],
+    note: 'From kmorrill/freakout; not yet checked on this project\'s unit. USB+KBD keeps '
+      + 'what arrives at MIDI In out of the 5-pin MIDI Out.',
+  },
 ];
 
 /** fw5 = 512 slots, fw4 = 384. Probe-able: the name read stops answering. */
@@ -149,6 +193,7 @@ export const MICROFREAK: FreakConfig = {
     preset_count: MICROFREAK_PRESET_COUNT_FW5,
     output_dest_usb_alive: OUTPUT_DEST_USB_ALIVE,
   },
+  live_read: { addresses: MICROFREAK_LIVE_ADDRESSES, lists: { 'oscillator.type': MICROFREAK_ENGINES } },
   pc_max_preset: 128,
   bank_select_msb_cc: 0,
   preset_count: MICROFREAK_PRESET_COUNT_FW5,
@@ -192,12 +237,10 @@ export const MICROFREAK: FreakConfig = {
     + '(MCP_RIG_MANIFEST) declares an enabled MIDI cable leaving the DIN port of this synth; with no '
     + 'manifest the server cannot see the cabling and stays silent. It warns rather than refuses, '
     + 'because most owners have nothing on that jack and a refusal for everyone would be wrong. '
-    + 'A THIRD SETTING DOES THE SAME AND IS NOT READABLE FROM HERE: Utility > MIDI > Merge (values '
-    + 'along the lines of USB+KBD, MIDI+KBD, BOTH+KBD) selects which sources are merged into the MIDI '
+    + 'A THIRD SETTING DOES THE SAME: Utility > MIDI > Merge (system.midi_merge, community beta) selects which sources are merged into the MIDI '
     + "Out. On the USB-only value the synth's own keyboard still reaches MIDI Out while traffic "
     + 'arriving at MIDI In is not merged into it, so a relayed sequence is dropped and nothing else '
-    + 'changes. Merge has NO KNOWN SysEx param id, so unlike the other two this server can neither '
-    + 'read it nor warn on it. It is still worth a front-panel check when a downstream device goes '
+    + 'changes. A write to it carries no such warning yet. It is worth a check when a downstream device goes '
     + 'silent, because the USB-only value genuinely would sever a relay. BUT A PRIOR CLAIM HERE, '
     + "that Merge had been caught doing exactly that on the maintainer's rig, IS WITHDRAWN: it was "
     + "refuted 2026-07-28. That case rested on this synth's USB port showing ZERO channel messages "
@@ -215,8 +258,8 @@ export const MICROFREAK: FreakConfig = {
     + 'CONFIRMED WORKING and was ear-confirmed the same day carrying a downstream feature for a '
     + 'whole song, which is a STRONGER test than the 2026-07-26 midi_thru confirm above: that one '
     + 'proved only that KEYBOARD notes leave the DIN Out, and never exercised the merge-onward path. '
-    + 'NOT SUPPORTED: reading preset parameters (the device reports nothing back for them and its '
-    + 'display does not show incoming CC, contrary to the manual), and authoring any single preset '
+    + 'COMMUNITY BETA, not yet run on this unit: reading live preset parameters over SysEx 0x41 '
+    + '(decoded by the kmorrill/freakout project on firmware 5.0.0). NOT SUPPORTED: authoring any single preset '
     + 'parameter (the dump payload\'s value encoding is undecoded). Whole presets DO write back '
     + 'byte-exact via import_preset, hardware-confirmed 2026-08-14/15.',
   agent_guidance: MICROFREAK_AGENT_GUIDANCE,

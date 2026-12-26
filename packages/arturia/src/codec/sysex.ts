@@ -62,6 +62,13 @@ export const CMD = {
   GLOBAL_WRITE: 0x42,
   /** Global/Utility setting READ. */
   GLOBAL_READ: 0x43,
+  /** Open / close a device-control session around live-value reads. */
+  SESSION_OPEN: 0x1c,
+  SESSION_CLOSE: 0x1d,
+  /** Answer to LIVE_READ. The same opcode from the host is a WRITE; never sent here. */
+  LIVE_VALUE: 0x40,
+  /** Read one word of the live (unsaved) parameter table. */
+  LIVE_READ: 0x41,
 } as const;
 
 /** Preset payload offset at which the ASCII name begins (null-padded). */
@@ -118,6 +125,63 @@ export function buildGlobalRead(seq: number, param: number, device = DEVICE_MICR
  */
 export function buildGlobalWrite(seq: number, param: number, value: number, device = DEVICE_MICROFREAK): number[] {
   return envelope(device, seq, [0x02, CMD.GLOBAL_WRITE, param & 0x7f, value & 0x7f]);
+}
+
+// ── Live parameter table ────────────────────────────────────────────────────
+//
+// The sound being played right now, as 24 groups of 16 words. Each word is 16
+// bits, so request and answer carry a flags byte holding the high bits that
+// 7-bit MIDI data can't.
+//
+//   read  :  F0 00 20 6B 07 01 <seq> 03 41 <flags> <group> <word> F7
+//   answer:  F0 00 20 6B 07 7F <seq> 05 40 <flags> <group> <word> <hi> <lo> F7
+//
+// Decoded by kmorrill/freakout (MIT), whose author reports reading all 384
+// words on firmware 5.0.0.36. NOT yet run on this project's unit. The value scale
+// checks out against the CC path: CC 23 = 49 read back as 12642, and
+// floor(49 / 127 * 32767) = 12642.
+
+/** Full scale of a live word: the CC range 0..127 lands on 0..LIVE_FULL_SCALE. */
+export const LIVE_FULL_SCALE = 0x7fff;
+
+/** Open a live-read session. The device sends no answer. */
+export function buildSessionOpen(seq: number, device = DEVICE_MICROFREAK): number[] {
+  return envelope(device, seq, [0x00, CMD.SESSION_OPEN]);
+}
+
+/** Close a live-read session. The device sends no answer. */
+export function buildSessionClose(seq: number, device = DEVICE_MICROFREAK): number[] {
+  return envelope(device, seq, [0x00, CMD.SESSION_CLOSE]);
+}
+
+/** Read one live word. `address` is `group << 8 | word`. READ-ONLY: 0x41, never the 0x40 write. */
+export function buildLiveRead(seq: number, address: number, device = DEVICE_MICROFREAK): number[] {
+  const group = address >> 8;
+  const word = address & 0xff;
+  if (!Number.isInteger(address) || group < 0 || group > 23 || word > 15) {
+    throw new Error(`live parameter address must be a group 0..23 and a word 0..15, got ${address}`);
+  }
+  return envelope(device, seq, [0x03, CMD.LIVE_READ, 0x00, group, word]);
+}
+
+/**
+ * Matcher for the answer to a live read. Like the global path, the device
+ * answers with its own counter, so the direction byte and the echoed address
+ * identify the reply, not `seq`.
+ */
+export function liveReplyMatcher(address: number, device = DEVICE_MICROFREAK) {
+  return (b: readonly number[]): boolean =>
+    isArturia(b, device) && b[5] === DIR_FROM_DEVICE && b.length === 15
+    && b[7] === 0x05 && b[8] === CMD.LIVE_VALUE
+    && (b[9] & 0x60) === 0 && b[10] === address >> 8 && b[11] === (address & 0xff);
+}
+
+/** The 16-bit value in a live-read answer. */
+export function decodeLiveReply(bytes: readonly number[]): number {
+  const flags = bytes[9];
+  const hi = bytes[12] | ((flags & 0x10) !== 0 ? 0x80 : 0);
+  const lo = bytes[13] | ((flags & 0x08) !== 0 ? 0x80 : 0);
+  return (hi << 8) | lo;
 }
 
 /** Does this message carry the Arturia id for `device`? */

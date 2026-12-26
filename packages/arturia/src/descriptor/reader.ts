@@ -1,21 +1,13 @@
 /**
  * MicroFreak DeviceReader.
  *
- * **The asymmetry here is the whole story, and it is deliberate.**
- *
- *   - `system.*` (Utility globals) READ fine. SysEx `0x43` answers for all 128
- *     param slots; hardware-confirmed 2026-07-25.
- *   - Preset params (the CC-driven ones) CANNOT be read at all. The MicroFreak
- *     returns no value for them, its OLED does not even display an incoming CC
- *     (Arturia's manual claims it responds "as if you had turned a knob", which
- *     is false on fw 5.0.0), and its knob-catch position does not track
- *     CC-received values either. Save-then-dump is the only readback that
- *     exists, and that is a destructive, multi-step operation, not a `get_param`.
- *
- * So `getParam` refuses for preset params with an explanation and a workaround,
- * instead of returning a guessed or echoed value. Echoing back what was last
- * written would be the tempting shortcut and would be a lie: it would report
- * success even if the CC never reached the device.
+ *   - `system.*` (Utility globals) read over SysEx `0x43`; hardware-confirmed
+ *     2026-07-25.
+ *   - Preset params read from the device's live parameter table over SysEx
+ *     `0x41`, for the params whose address is in `config.live_read`. Community
+ *     beta: see the "Live parameter table" note in codec/sysex.ts.
+ *   - Anything else refuses. Echoing back the last value written would report
+ *     success even if the CC never reached the device.
  *
  * `scanLocations` reads stored preset NAMES, which IS supported and
  * hardware-confirmed (fixed ASCII offset 21, null-padded, seq echoed).
@@ -41,8 +33,12 @@ import {
   buildDumpNext,
   buildDumpStart,
   buildGlobalRead,
+  buildLiveRead,
   buildNameRequest,
+  buildSessionClose,
+  buildSessionOpen,
   decodeGlobalReply,
+  decodeLiveReply,
   decodePresetName,
   decodePresetType,
   dumpAckMatcher,
@@ -50,9 +46,11 @@ import {
   dumpPacketPayload,
   globalReplyMatcher,
   isLastDumpPacket,
+  LIVE_FULL_SCALE,
+  liveReplyMatcher,
   nameReplyMatcher,
 } from '../codec/sysex.js';
-import { findGlobal, type FreakConfig } from '../devices/types.js';
+import { findCc, findGlobal, type FreakConfig } from '../devices/types.js';
 
 const READ_TIMEOUT_MS = 400;
 
@@ -75,16 +73,87 @@ const nextSeq = (): number => { const s = seqCounter; seqCounter = (seqCounter +
 
 const isSystemBlock = (block: string): boolean => block.trim().toLowerCase() === 'system';
 
-function refusePresetRead(LABEL: string, block: string, name: string): never {
-  throw new DispatchError(
-    'capability_not_supported',
+/** Time the device gets to open a live-read session; it sends no answer. */
+const SESSION_OPEN_MS = 50;
+
+const liveKey = (block: string, name: string): string => `${block.trim().toLowerCase()}.${name.trim().toLowerCase()}`;
+
+/** The live-table address of a preset param, or a refusal that says why there is none. */
+function liveAddress(config: FreakConfig, block: string, name: string): number {
+  const LABEL = config.display_name;
+  if (findCc(config, block, name) === undefined) {
+    throw new DispatchError('unknown_param', LABEL, `Unknown parameter '${block}.${name}' on ${LABEL}.`);
+  }
+  const address = config.sysex === undefined ? undefined : config.live_read?.addresses[liveKey(block, name)];
+  if (address === undefined) {
+    throw new DispatchError(
+      'capability_not_supported',
+      LABEL,
+      `${LABEL} cannot report '${block}.${name}': `
+      + (config.live_read === undefined
+        ? 'preset parameters are driven by MIDI CC and nothing is known here that reads them back.'
+        : 'where or how the device stores its live value is not known. Most other preset parameters do read back.')
+      + ' Ask the user to check by ear or on the panel.',
+    );
+  }
+  return address;
+}
+
+function liveResult(config: FreakConfig, block: string, name: string, raw: number): ReadResult {
+  const LABEL = config.display_name;
+  const key = liveKey(block, name);
+  const list = config.live_read?.lists?.[key];
+  const base = { block: block.trim().toLowerCase(), name: name.trim().toLowerCase(), wire_value: raw };
+  if (raw > LIVE_FULL_SCALE) {
+    throw new DispatchError(
+      'bad_request', LABEL,
+      `${LABEL} answered '${key}' with ${raw}, outside the range this reading is known to use, so no value is reported.`,
+    );
+  }
+  if (list !== undefined) {
+    const index = Math.round((raw * (list.length - 1)) / LIVE_FULL_SCALE);
+    return { ...base, display_value: list[index] ?? `unknown(${index})`, unit: 'enum' };
+  }
+  return { ...base, display_value: Math.round((raw / LIVE_FULL_SCALE) * 1000) / 10, unit: 'percent' };
+}
+
+/**
+ * Read live words inside one session. An entry is undefined where the device
+ * did not answer; the session is closed whatever happens.
+ */
+async function readLiveWords(
+  config: FreakConfig,
+  addresses: readonly number[],
+  ctx: DispatchCtx,
+): Promise<readonly (number | undefined)[]> {
+  const device = config.sysex!.device_code;
+  const out: (number | undefined)[] = [];
+  ctx.conn.send(buildSessionOpen(nextSeq(), device));
+  try {
+    await new Promise((resolve) => { setTimeout(resolve, SESSION_OPEN_MS); });
+    for (const address of addresses) {
+      const waiter = ctx.conn.receiveSysExMatching(liveReplyMatcher(address, device), READ_TIMEOUT_MS)
+        .catch(() => undefined);
+      ctx.conn.send(buildLiveRead(nextSeq(), address, device));
+      const reply = await waiter;
+      out.push(reply === undefined ? undefined : decodeLiveReply(reply));
+      // One silence means the device is not answering this opcode at all
+      // (older firmware, wrong port); asking again only adds timeouts.
+      if (reply === undefined) break;
+    }
+  } finally {
+    ctx.conn.send(buildSessionClose(nextSeq(), device));
+  }
+  return out;
+}
+
+function noLiveReply(LABEL: string, block: string, name: string): DispatchError {
+  return new DispatchError(
+    'no_ack',
     LABEL,
-    `${LABEL} cannot report '${block}.${name}'. Preset parameters are driven by MIDI CC and the `
-    + 'device sends nothing back for them: its display does not show incoming CC (contrary to '
-    + "Arturia's manual) and the knob-catch position does not track CC-set values. Reading one "
-    + 'requires saving the preset to a slot and dumping it, which is a destructive multi-step '
-    + `operation rather than a read. The Utility globals DO read back: try 'system.<param>' `
-    + '(midi_input_channel, sync_source, midi_thru, ...).',
+    `No reply reading ${block}.${name} within ${READ_TIMEOUT_MS}ms. Live reads are community beta and `
+    + 'decoded on firmware 5.0.0; older firmware may not answer. If system.sync_source reads fine, the '
+    + 'connection is good and this read is what the device does not support.',
   );
 }
 
@@ -270,24 +339,41 @@ export function createReader(config: FreakConfig): DeviceReader {
   const LABEL = config.display_name;
   return {
   async getParam(ctx: DispatchCtx, block: string, name: string): Promise<ReadResult> {
-    if (!isSystemBlock(block)) refusePresetRead(LABEL, block, name);
-    return readGlobal(config, name, ctx);
+    if (isSystemBlock(block)) return readGlobal(config, name, ctx);
+    const [raw] = await readLiveWords(config, [liveAddress(config, block, name)], ctx);
+    if (raw === undefined) throw noLiveReply(LABEL, block, name);
+    return liveResult(config, block, name, raw);
   },
 
   async getParams(ctx: DispatchCtx, queries: readonly ParamQuery[]): Promise<BatchReadResult> {
-    const reads: ReadResult[] = [];
-    const failed: number[] = [];
+    const done: (ReadResult | undefined)[] = queries.map(() => undefined);
     const errors: Record<number, string> = {};
+    const fail = (i: number, err: unknown): void => { errors[i] = err instanceof Error ? err.message : String(err); };
+    const live: { i: number; address: number }[] = [];
     for (let i = 0; i < queries.length; i++) {
       const q = queries[i];
       try {
-        if (!isSystemBlock(q.block)) refusePresetRead(LABEL, q.block, q.name);
-        reads.push(await readGlobal(config, q.name, ctx));
+        if (isSystemBlock(q.block)) done[i] = await readGlobal(config, q.name, ctx);
+        else live.push({ i, address: liveAddress(config, q.block, q.name) });
       } catch (err) {
-        failed.push(i);
-        errors[i] = err instanceof Error ? err.message : String(err);
+        fail(i, err);
       }
     }
+    if (live.length > 0) {
+      const words = await readLiveWords(config, live.map((l) => l.address), ctx);
+      live.forEach(({ i }, n) => {
+        const { block, name } = queries[i];
+        const raw = words[n];
+        try {
+          if (raw === undefined) throw noLiveReply(LABEL, block, name);
+          done[i] = liveResult(config, block, name, raw);
+        } catch (err) {
+          fail(i, err);
+        }
+      });
+    }
+    const reads = done.filter((r): r is ReadResult => r !== undefined);
+    const failed = done.flatMap((r, i) => (r === undefined ? [i] : []));
     const result: BatchReadResult = { reads, failed_indices: failed };
     if (failed.length > 0) result.errors = errors;
     return result;

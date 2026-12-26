@@ -13,12 +13,12 @@ export const MICROFREAK_AGENT_GUIDANCE: Readonly<Record<string, string>> = {
 
   read_write_asymmetry:
     'READ THIS BEFORE REPORTING ANY WRITE AS CONFIRMED. Preset parameters (filter.cutoff, '
-    + 'oscillator.timbre, envelope.attack, ...) are driven by MIDI CC and are WRITE-ONLY: the '
-    + 'device sends nothing back, does not show incoming CC on its display (contrary to '
-    + "Arturia's own manual), and knob-catch does not track CC-set values. get_param on these "
-    + 'REFUSES by design. Never claim a preset-param write was verified, it cannot be; ask the '
-    + 'user to listen. By contrast the system.* Utility globals DO read back over SysEx, and '
-    + 'every write to one is verified by an immediate read-back.',
+    + 'oscillator.timbre, ...) are written by MIDI CC, which the device never acknowledges or '
+    + 'shows on its display. get_param reads their live value (COMMUNITY BETA, untested on our '
+    + 'unit): after a write, read it back, and if the read fails ask the user to listen. '
+    + 'filter.amount and keyboard.hold cannot be read. oscillator.type reads as an engine name; '
+    + 'its 0..100 write scale follows knob order. The system.* globals read back over SysEx, '
+    + 'and every write to one is verified by an immediate read-back.',
 
   presets:
     '512 slots on firmware 5, 384 on firmware 4; scan_locations stops answering at the ceiling, '
@@ -49,11 +49,9 @@ export const MICROFREAK_AGENT_GUIDANCE: Readonly<Record<string, string>> = {
 
   midi_out_leg:
     'The 5-pin MIDI Out is a SEPARATE path from the USB this server talks over, and THREE Utility '
-    + 'settings silence it with nothing looking wrong. TWO ARE READABLE: system.midi_thru Off stops '
-    + 'the synth relaying its MIDI In, and system.output_dest on USB-only clears the MIDI bit. THE '
-    + 'THIRD IS NOT: Utility > MIDI > Merge drops MIDI-In traffic on its USB-only value and has no '
-    + 'known SysEx id, so if a downstream device goes silent with both readable globals healthy, ask '
-    + 'the user to check Merge. Two measured facts: the synth relays every channel EXCEPT its own '
+    + 'settings silence it with nothing looking wrong: system.midi_thru Off stops the synth '
+    + 'relaying its MIDI In, system.output_dest on USB-only clears the MIDI bit, and '
+    + 'system.midi_merge (community beta) on USB+KBD drops MIDI-In traffic. Two measured facts: the synth relays every channel EXCEPT its own '
     + 'receive channel, so give a downstream device a different channel; and USB never reports '
     + 'relayed traffic, so USB silence proves nothing about the DIN leg. A write that silences the '
     + 'leg still goes through and warns: not a failure, do not undo it, tell the user.',

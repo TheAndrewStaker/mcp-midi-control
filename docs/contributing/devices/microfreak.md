@@ -30,7 +30,8 @@ that have not been checked by ear.
 | `switch_preset` (Program Change + Bank Select, all 512 presets) | confirmed | 0-based Program Change reaches presets 1-128 (Program Change 4 loaded preset 5; the manual documents no Program Change support at all). **Bank Select confirmed 2026-08-14**: CC 0 (MSB) selects the bank ahead of the PC, reaching the full 512; CC 32 (LSB) is sent and ignored, so never send it. `scripts/probe-microfreak-bank-select.ts`, confirmed twice independently (a direct landing plus a second landing explained by MSB's stickiness across steps). Hardware-confirmed through the actual `switch_preset` tool call, not just the raw probe: preset 256 loaded and matched the panel exactly. Verifying this surfaced that `.mcp.json` never forwarded `MCP_MICROFREAK_CHANNEL` to the spawned server, so every channel-dependent write to this device had likely been silently landing on channel 1 instead of the device's channel 3 for the device's entire time in this project. Fixed same session |
 | `get_param` / `set_system_param` on Utility globals | confirmed | Global read opcode `0x43` answers for all 128 parameter slots. Global write opcode `0x42` confirmed by writing a value that DIFFERED from the current one and verifying the change by read-back in both directions, since writing an equal value would pass even if the write did nothing (`packages/arturia/src/codec/sysex.ts`, `buildGlobalWrite`). Re-confirmed by consequence, which is stronger than any read-back: switching MIDI Thru on made the synth relay notes out of its DIN port, and a THIRD device downstream acted on them. Re-confirmed again 2026-07-28 on the RELAY path proper, which the 2026-07-26 test never exercised: a sequencer upstream drove a feature on a device downstream for a whole song, ear-confirmed |
 | `send_cc` against the curated map | set-only, partly confirmed | The table is Arturia's own manual Appendix D, which is authoritative. CC 23 (cutoff) confirmed audibly, CC 83 (resonance) confirmed byte-exactly by set-CC then save then dump then diff, which moved three bytes under the preset payload's own inline `Reso` label (`packages/arturia/src/devices/microfreak.ts`). The other nineteen entries are documented but not individually checked by ear |
-| Reading preset parameter values | gated | The device reports nothing back for them, and its display does not show incoming CC, contrary to the manual |
+| Reading live preset parameter values: `get_param` | hardware-unverified | SysEx `0x41` reads the sound being played, unsaved edits included. Decoded by [kmorrill/freakout](https://github.com/kmorrill/freakout) (MIT), whose author reports reading all 384 values on firmware 5.0.0. Covers 19 of the 21 CC parameters; `filter.amount` and `keyboard.hold` still refuse. Read-only here: that project also decoded a write, which is not used |
+| `system.midi_merge` read and write | hardware-unverified | Id `0x3C` and its three values come from the same project. Its ids for the other eight globals match ours |
 | `import_preset` byte-exact preset restore (stored slot only) | confirmed | Decoded 2026-08-13/14 from a real MIDI Control Center capture writing presets TO a MicroFreak (`packages/arturia/src/codec/sysex.ts`'s "Preset WRITE" section, `packages/arturia/src/descriptor/presetWrite.ts`): a metadata push + confirm + begin marker + 146 payload frames, each individually ACKed. The 146-frame payload was first shown BYTE-IDENTICAL to a live `export_preset` read of the same preset (0/146 frames differ), then **hardware-confirmed 2026-08-14**: this project's own implementation restored a preset to slot 506, and a fresh read-back afterward matched the source file at all 6,132 bytes. Requires `target_location`, `save_authorized`, an explicit `name` (a byte-exact dump does not carry the preset's name; only `export_preset`'s JSON response does), and `confirm_overwrite` on an occupied slot; verified by the closing read-back matching the written name, not by the per-frame acks. `save_preset` stays refused: no separate persist opcode was found, a stored-slot write over SysEx IS the persist here |
 | Preset "Type"/category tag on a written preset | confirmed | The metadata push carries a 1-byte category tag. The VALUE SPACE is decoded: it is MIDI Control Center's Type field as an alphabetical ordinal (`Bass 0, Brass 1, Keys 2, Lead 3, Organ 4, Pad 5, Percussion 6, Sequence 7, SFX 8, Strings 9, Template 10, Vocoder 11`), read off the 322 non-empty presets of a device export whose names partition cleanly across the twelve. It is still NOT derivable from a byte-exact dump (it is absent from the payload at every offset), so `import_preset` takes it as an explicit `preset_type` and copies it through uninterpreted, exactly like `name`. **Hardware-confirmed 2026-08-15**: 512 consecutive writes spanning all twelve values, each overwriting a slot whose previous tag differed, and every closing read-back returned the tag just written (`decodePresetType`, offset 19). Omitting `preset_type` still writes 0x00. One caveat: 3 presets in that corpus carry bit 7 set (128/129/131); a SysEx data byte cannot exceed 127, so that flag is unwritable and those presets land as 0/1/3 |
 | MCC project archive (`.mfprojz`) as a preset source | confirmed | Each `.mbp` inside the zip is a Boost text archive whose trailing vector IS the device payload, already 7-bit, and byte-identical to what `export_preset` reads. Proved against a live hardware read of slot 196 (all 4672 bytes) and against a stored dump. `packages/arturia/src/codec/mfprojz.ts` parses it and frames it for `restorePresetBinary` with no re-encoding. The filename number is a POSITION LABEL consumed in LEXICOGRAPHIC order, not a slot number (rank 11 is label "100"), which `slotOrder` implements; reading it as a slot scrambles everything from slot 11 on. No MCP surface yet; see the ask below |
@@ -39,14 +40,12 @@ Support tier: `verified`. This mirrors `capabilities.support_tier` on the
 descriptor at `packages/arturia/src/devices/microfreak.ts`; the contribution gate fails if the two disagree.
 Hardware-confirmed on the maintainer's unit: the SysEx read path, Program Change recall, and the global read and write opcodes. The CC TABLE is authoritative (Arturia's own Appendix D) but only 2 of its 21 entries have been put on hardware, which is the open ask below.
 
-**Preset parameters are write-only on every Freak.** Only `system.*` globals
-read back. Never treat a CC write as verified; ask to hear it.
+**A CC write is never acknowledged.** Read the value back with `get_param`, which
+is hardware-unverified, and ask to hear it if the read fails.
 
-**The 5-pin MIDI Out is governed by three settings and we can only see two of
-them.** `midi_thru` and `output_dest` read back over USB. `Utility > MIDI > Merge`
-does not, because its parameter id has never been identified. So a MicroFreak
-that reads perfectly healthy from this server can still be relaying nothing at
-all. See "Before you start" below if your MIDI Out feeds another device.
+**The 5-pin MIDI Out is governed by three settings.** `midi_thru` and
+`output_dest` are confirmed to read back over USB. `Utility > MIDI > Merge` reads
+as `midi_merge`, which is hardware-unverified, so check it on the panel too. See "Before you start" below if your MIDI Out feeds another device.
 
 **And it is not a transparent thru on its own receive channel.** Measured at the
 far end of a real chain on 2026-07-28: it relays every channel it receives EXCEPT
@@ -99,13 +98,12 @@ unit. The trail is in `packages/arturia/src/devices/microfreak.ts` and
 | Restoring the factory SAMPLES after a firmware update | **Nothing to decode; two undocumented preconditions.** The V5 update is TWO-PHASE (firmware burn, then a factory-sample transfer) and the second phase is easy to lose: on the maintainer's machine MCC reported "The burn process completed successfully", printed "initializing", then CLOSED ITSELF, so the samples never transferred. **The device must also be sitting on an INIT PRESET (triple-click the Preset encoder) before it will accept a sample transfer at all** -- MCC refuses otherwise with "Please load an init preset (3 clicks on Preset Encoder) and start the sample transfer again", which is almost certainly why phase two fails silently for other owners too. The factory bank is 52 samples (~26 MB) and ships WITH MCC at `%PROGRAMDATA%\Arturia\MIDI Control Center\Templates\MicroFreak\Samples\Local\Factory`; no preset bank (`.mfprojz`) contains samples, so a bank's Sample-engine presets reference slot INDICES and will play whatever sits there. Confirmed end-to-end 2026-09-12: 0.0s of 209.9s before, all 11 reported-silent presets audible after | Nothing pending; a device-content issue |
 | Writing a sample to the device (`upload_sample`) | The MCC sample-transfer wire format is undecoded. One clean USBPcap capture of a SINGLE sample into a SINGLE slot would likely be enough, the same way the preset-write capture yielded `import_preset`. Do NOT capture a 52-sample bulk run: the writes interleave and the framing is ambiguous | **An owner capture would close this.** See `docs/contributing/tools/` |
 | MicroFreak invisible to MIDI after a firmware update (Windows) | **Not a device fault and not a driver fault.** After the firmware reboot the unit enumerates perfectly (`Get-PnpDevice` shows both nodes `Status OK, Problem 0`, arturiausbmidi 1.7.0.0) while exposing NO MIDI ports, because `midisrv` published no `MIDIU_*` endpoints for it. MCC shows the device under "Connected" yet reads `Firmware Revision: Unknown`. **A USB replug does NOT fix it.** An elevated `Restart-Service -Name midisrv -Force` republishes the endpoints immediately. Diagnose by comparing `SWD\MIDISRV\MIDIU_*` nodes against a device that works, not by trusting Status | Nothing pending; a Windows MIDI-stack issue |
-| Reading a LIVE preset parameter value over the wire | Nothing is missing to decode: the device genuinely does not report them, and does not track CC-set values in its knob-catch position either. This is a device limitation, not a gap | Nothing can close it |
 | Reading a STORED preset's parameter values | **Nothing. This is decoded as of 2026-09-12 and is no longer blocked.** The 4672-byte payload is self-describing: an inner MIDI 7-bit packing (1 marker byte + 7 data bytes, LSB-first) wrapping `#SECTION` markers and `<0x40\|nameLen><name>'c'<3-byte LE value>` records, giving 56+ named parameters across VCO, VCF, EG1, EG2, Kbd, Arp, LFO, Gen, Sys, Mat and the seven modulation-matrix columns Co1-Co7. Self-validating on two counts: the field names are READ, not inferred, and the value ranges independently match the manual (`Gen.PrstVol` has exactly 25 distinct values and Preset Volume is documented -12..+12). The earlier byte-exact CC 83 confirmation had already seen three bytes move under the payload's own inline `Reso` label; nobody generalised it. `unpack7 -> edit -> pack7` is byte-exact on 512/512 payloads, so edits can be written back through `import_preset`. **HARDWARE-CONFIRMED 2026-09-12**: a live `export_preset` of slot 313 and the same preset from its bank archive differ in 1,116 of 4,672 bytes (a front-panel Save rewrites performance state), yet decode to IDENTICAL values for 105 of 110 fields. The 5 deltas are 4 firmware-5-only fields the older archive predates (`EG2.Snap`, `Gen.SmpHash`, `Mat.KyMdSrc`, `VCO.SmpIdx`) and one LSB difference in `VCO.Type` (4 parts in 8.4 million). Two byte streams a quarter different decoding to the same values confirms the unpacking, record walk, value width, field names and scaling together. What is still missing is a TOOL surface, not evidence | No MCP surface yet; research parser at `scripts/_research/microfreak-preset-decode.py` |
 | Whole-library restore through the MCP surface | Nothing is missing to decode. The wire path, the archive parse and the batch loop all exist and have run a 512-slot send on hardware; what is missing is the tool. `backup_device` sweeps a RANGE but its inverse does not exist, so restoring many presets is N calls of the single-preset `import_preset`. The verb that closes it is a `restore_device` mirroring `backup_device`'s policy, duration gate and per-call cap. It is a gap shared with every multi-slot device here (AM4 104, Axe-Fx II 384, Hydrasynth 1024, Circuit 64), not a MicroFreak one | Nothing pending; driven today by `scripts/microfreak-send-library.ts` |
 | The bit-7 flag on a preset's category tag | 3 of 322 device presets carry it (128/129/131) and its meaning is unknown. It cannot be written regardless, because a SysEx data byte cannot exceed 127, so this is a fidelity note rather than a blocker | Nothing pending |
 | `knob_catch` global semantics | Its label came from community notes and has not been independently re-verified by this project (`packages/arturia/src/devices/microfreak.ts`, the `knob_catch` note) | SESSION-2 |
 | `output_dest` values MIDI and None | Both are inferred, never observed, because both cut the USB path every read travels over (`packages/arturia/src/devices/microfreak.ts`, the `output_dest` note) | Cannot be observed over USB by construction |
-| Reading or guarding `Utility > MIDI > Merge` | Its SysEx parameter id is unknown. It is not among the eight identified by controlled differential diff, and it is one of the Utility settings the manual lists that we have never mapped. So `get_param` cannot report it, `set_param` cannot set it, and the DIN-leg warning cannot fire on it | SESSION-3 |
+| A warning when a write to `system.midi_merge` would silence the MIDI Out | Which Merge values keep a relay alive has not been measured, so the warning covers only `midi_thru` and `output_dest` | SESSION-3 |
 
 ## Before you start
 
@@ -124,17 +122,16 @@ Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
   port). It cannot see your cabling otherwise, so with no manifest the write goes
   through silently, exactly as before. It warns rather than refuses: turning Thru
   off is a legitimate thing to want, and most owners have nothing on that jack.
-- **And a third setting does the same, which nothing here can see.**
+- **And a third setting does the same: `system.midi_merge`.**
   `Utility > MIDI > Merge` (values along the lines of `USB+KBD`, `MIDI+KBD`,
   `BOTH+KBD`) selects which sources are merged into the MIDI Out. On the USB-only
   value your own playing on the keyboard still leaves the MIDI Out, while
   anything arriving at the MIDI In is **not** merged in and is silently dropped.
   If you are using the MicroFreak as a link in a chain, so that a sequencer
   upstream should reach a device downstream, this is the setting that has to be
-  right, and it is not one of the eight globals we can read. **If your downstream
-  device goes quiet, check its CHANNEL first (below), then Merge.** No asking
-  this server will show it to you, and `midi_thru` and `output_dest` will both
-  read correct while the chain is dead.
+  right. **If your downstream device goes quiet, check its CHANNEL first (below),
+  then Merge.** `midi_thru` and `output_dest` will both read correct while the
+  chain is dead, and a write to Merge carries no warning.
 
   **A claim that used to sit here has been WITHDRAWN.** It said Merge had been
   caught silently blocking a relay on the maintainer's rig. That was refuted on
@@ -174,50 +171,20 @@ Read [../SAFETY.md](../SAFETY.md) once. The device-specific parts:
 
 ## Asks, ranked
 
-### SESSION-3: Find the parameter id behind `Utility > MIDI > Merge`
-**Tier: SESSION | ~10 minutes | read-only probe plus one front-panel change | unlocks: the ability to READ, and to warn about, the setting that can silently kill a MIDI chain**
+### SESSION-3: Check the live reads and `midi_merge`
+**Tier: SESSION | ~5 minutes | read-only plus changes you make on the panel | unlocks: reading back every knob, and confirming a CC write without listening**
 
-**Worth doing, not urgent.** A 2026-07-28 measurement that briefly blamed Merge
-for a dead relay was refuted, so no chain here is known to have been broken by
-it. The gap is still real: this is the one thing you can do
-here. `Merge` decides whether traffic arriving at the MIDI In is merged into the
-MIDI Out, and right now nothing in this project can see it, so a chain that is
-dead because of it looks perfectly healthy from here.
+With the MicroFreak connected and MIDI Control Center quit, in your MCP host:
 
-Every other global in the table was identified the same way, by changing exactly
-one front-panel setting and seeing which of the 128 parameter slots moved. That
-is all this is.
+1. Ask "what is the filter cutoff on my MicroFreak right now?" Turn the Cutoff
+   knob a long way, then ask again. The number should follow the knob.
+2. Ask it to set the cutoff to 40, then read it. It should answer about 40.
+3. Ask for the oscillator type and compare the name with the panel.
+4. Ask for the MIDI merge setting and compare it with `Utility > MIDI > Merge`.
 
-With the MicroFreak connected and MIDI Control Center quit, from a source
-checkout:
-
-1. Snapshot everything:
-
-   ```
-   npx tsx scripts/probe-microfreak-globals.ts
-   ```
-
-2. On the device, go to `Utility > MIDI > Merge` and change it to a **different**
-   value. Change nothing else, not one other setting, or the diff becomes
-   ambiguous and the run is wasted. Write down the value before and after.
-
-3. Snapshot again with the same command.
-
-4. Send both outputs plus the two values you saw on the panel.
-
-Exactly one parameter id should differ between the snapshots, and that id is
-`Merge`. If more than one moved, something else changed too and the run cannot be
-used; redo it.
-
-**Read-only guarantee.** The probe sends only the read opcode `0x43`, never the
-write opcode `0x42`, and it is structural rather than a promise: the opcode is
-written literally in `scripts/probe-microfreak-globals.ts` rather than passed in.
-The only thing that changes on your synth is the one setting you change yourself
-on the front panel, and you can put it straight back.
-
-Worth reporting even on its own: if you have this synth wired between two other
-devices, say which Merge value made the relay work. That is the second half of
-the answer and nobody has confirmed it yet.
+Report your firmware version and, for each step, what was read and what the panel
+showed. If you have this synth wired between two other devices, also say which
+Merge value made the relay work.
 
 ### REPORT-1: Confirm the firmware 4 preset ceiling
 **Tier: REPORT | ~3 minutes | unlocks: correct slot addressing on older firmware**
