@@ -8,6 +8,35 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Each released version has one entry here, one `v<x.y.z>` tag and one GitHub
 release. Fixes ship as patch releases.
 
+## [0.10.3] - 2026-12-XX
+
+**Fixes from issues #27 and #40, and a one-click release process.**
+Simulator-tested; not yet re-run on hardware.
+
+- **The Axe-Fx III verify probe no longer reports a false `set_block` pass**
+  (#27). It sent the insert without a cell-select and passed when a Drive
+  existed anywhere, so on the III it could replace the block at the cursor.
+  It now selects the cell, inserts, and passes only when the live grid
+  read-back shows the Drive in the asked cell and every other cell unchanged.
+  It skips when that cell is occupied. The same applies to `fm3:verify` and
+  `fm9:verify`.
+- **Kill Dry takes ON/OFF on the FM9** (#40). `delay.killdry`, `reverb.killdry`
+  and the multitap/megatap ones accepted only 0/1. Two-option switches the
+  FM9 leaves unnamed now take the OFF/ON names the FM3's editor data gives
+  the same parameter. The wire value is unchanged.
+- **Presence on a Class-A amp points at High Cut** (#40). The `apply_preset`
+  warning that drops `amp.presence` on a Class-A type now says to set
+  `amp.pahicut`, the knob the panel shows in its place.
+- **Mac installs follow a `stable` branch** that moves to each release, so
+  `git pull` gets the latest release rather than work in progress. See
+  docs/INSTALL-MAC.md.
+- **Docs:** links to the separate `fractal-midi` repository, which is not
+  public, now point at `packages/fractal-midi/` in this repository.
+
+**Maintainers:** a release is now a small PR titled `x.y.z: summary`; merging
+it tags, builds the ZIPs, creates the GitHub release, publishes `fractal-midi`
+to npm with trusted publishing, and moves `stable`. See docs/RELEASE-RUNBOOK.md.
+
 ## [0.10.2] - 2026-12-09
 
 **Gen-3 fixes (FM9, Axe-Fx III, FM3), from issue #40 and the 0.10.1 re-run

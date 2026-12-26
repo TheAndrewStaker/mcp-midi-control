@@ -1,6 +1,6 @@
 {
   "name": "@mcp-midi-control/circuit-tracks",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "description": "Novation Circuit Tracks device descriptor (synth + drum control) + pattern-target capability.",
   "private": true,
   "license": "Apache-2.0",
