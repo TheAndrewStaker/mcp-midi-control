@@ -415,16 +415,16 @@ function bossRcAgentGuidance(config: BossRcConfig): Readonly<Record<string, stri
     authoring_memories: config.assign_authoring_supported
       ? 'AUTHOR a memory\'s Assign table with apply_preset(target_location = memory 1..99), the inverse of get_preset: ' +
         'each slot is { slot: 1..16, block_type: "assign", params: { source, target, mode?, act_lo?, act_hi?, ' +
-        'target_min?, target_max? } }; source is "CTL1"/"CTL2"/"CTL3" or "CC#64".."CC#95"; target is "TRKn <FN>" (FN = REC/PLY, ' +
+        'target_min?, target_max? } }; source is "CTL1-4", "EXP1-2" or "CC#n" (1-31, 64-95); target is "TRKn <FN>" (FN = REC/PLY, ' +
         'PLY/STP, STOP, CLEAR, REVERSE, UN/RED, M.BACK, R.BACK, M.SET, M.CLEAR, LEVEL) or "MIDI CC#64".."MIDI CC#127" ' +
-        '(transmit that CC from MIDI OUT, value 0..127; device-confirmed; CC#01-31 not decoded); spec.name sets the memory name. ' +
+        '(sends that CC from MIDI OUT, 0..127; CC#01-31 not decoded); spec.name sets the memory name. ' +
         'Verify the other 8 FN labels (see file_surface) by ear / front panel after authoring. ' +
-        'It is a FRESH-BUILD: the WHOLE 16-slot table is rewritten and any slot you do not list is CLEARED, so read the ' +
-        'memory with get_preset first and re-list the assigns you want to keep. Default (save_authorized off) is a PREVIEW ' +
+        'FRESH-BUILD: the WHOLE 16-slot table is rewritten and any slot not listed is CLEARED, so read the ' +
+        'memory with get_preset first and re-list the assigns to keep. Default (save_authorized off) is a PREVIEW ' +
         '(validates + reports, writes nothing); pass save_authorized to write the .RC0 (it targets the inactive A/B slot ' +
         'and bumps its <count> so the edit goes live, backing up the overwritten copy first). save_preset(location, name) ' +
-        'renames a memory without touching its assigns. The signature coordination, an external CC (e.g. an AM4 scene ' +
-        'change) starting/stopping a looper track, is exactly this: author "CC#N -> TRKk <FN>" into the memory, then send ' +
+        'renames a memory without touching its assigns. To have an external CC (e.g. an AM4 scene ' +
+        'change) start or stop a looper track, author "CC#N -> TRKk <FN>" into the memory, then send ' +
         'that CC live. All storage writes need STORAGE mode; the live CC needs USB-MIDI mode.'
       : `AUTHORING an Assign slot's source/target is REFUSED on the ${config.display_name}: no confirmed ordinal-to-label ` +
         'map exists yet (see docs/_private/RC600-RESEARCH-2026-07-09.md; two independent from-the-manual guesses of the ' +
@@ -486,7 +486,7 @@ export function createBossRcDescriptor(config: BossRcConfig): DeviceDescriptor {
       preset_location_format: /^([1-9]|[1-9][0-9])$/, // memory 1..99
       // Storage reads (the memory files on the mounted drive), so all 99 are cheap.
       scan_default_range: { from: 1, to: 99 },
-      // Legal assignable control sources/targets (mk2: CC#64-95 + TRK targets;
+      // Legal assignable control sources/targets (mk2: CTL, EXP, CC + TRK targets;
       // RC-600: omitted, source map undecoded). Backs the OpenRig compat check.
       ...(controlSources !== undefined ? { control_sources: controlSources } : {}),
     },

@@ -100,26 +100,26 @@ export function midiCcFromTargetOrdinal(h: number): number | undefined {
   return cc >= 64 && cc <= 127 ? cc : undefined;
 }
 
-/** ASSIGN SOURCE: an onboard CTL footswitch, or an incoming MIDI CC. */
-export type AssignSource = { kind: 'ctl'; n: 1 | 2 | 3 } | { kind: 'cc'; cc: number };
+/** ASSIGN SOURCE: a CTL footswitch, an expression pedal, or an incoming MIDI CC. */
+export type AssignSource = { kind: 'ctl'; n: 1 | 2 | 3 | 4 } | { kind: 'exp'; n: 1 | 2 } | { kind: 'cc'; cc: number };
 
 /**
- * SOURCE ordinal (`C`). CTL footswitches are sequential from 33:
- * CTL1=33, CTL2=34 (device-confirmed 2026-07-07) and CTL3=35 (device-confirmed
- * 2026-07-19: an assign authored at ordinal 35 drove the owner's right-hand
- * pedal on its target track). CTL4 is very likely 36 by the same stride but is
- * UNSAMPLED, so it is refused rather than guessed.
- * MIDI CC in 64..95 maps as `C = cc + 6` (confirmed at CC#80/81/82). The
- * CC#01-31 base is UNSAMPLED, so a CC in that range is refused too.
+ * SOURCE ordinal (`C`): the position in the parameter guide's SOURCE list.
+ * Confirmed on the device: CTL1=33, CTL2=34 (2026-07-07), CTL3=35 (2026-07-19)
+ * and CC#80/81/82 = 86/87/88, so CC#64..95 is `cc + 6`.
+ *
+ * CTL4, EXP1, EXP2 and CC#01-31 are placed by counting, not sampled. The guide
+ * lists exactly those 34 entries between CTL3 and CC#64, and exactly 34
+ * ordinals (36..69) lie between the confirmed 35 and 70, so each has one
+ * possible position: CTL4=36, EXP1=37, EXP2=38, CC#01-31 = `cc + 38`.
  */
 export function sourceOrdinal(src: AssignSource): number {
   if (src.kind === 'ctl') return 32 + src.n;
+  if (src.kind === 'exp') return 36 + src.n;
   const { cc } = src;
-  if (cc >= 64 && cc <= 95) return cc + 6;
-  throw new Error(
-    `RC-505mk2 ASSIGN SOURCE for CC#${cc} is not decoded. Confirmed: CTL1-3 and MIDI CC#64-95 (ordinal = CC# + 6). ` +
-      `The CC#01-31 range uses a different, unsampled base; author it only after a device check.`,
-  );
+  if (Number.isInteger(cc) && cc >= 1 && cc <= 31) return cc + 38;
+  if (Number.isInteger(cc) && cc >= 64 && cc <= 95) return cc + 6;
+  throw new Error(`RC-505mk2 ASSIGN SOURCE cannot be CC#${cc}. The unit offers CC#1-31 and CC#64-95.`);
 }
 
 export type SourceMode = 'MOMENT' | 'TOGGLE';
@@ -335,9 +335,7 @@ const TRACK_FN_BY_OFFSET: TrackFn[] = [
 /** Inverse of `sourceOrdinal`. Blank (`0`) reads as `(none)`; un-decoded ordinals as `SOURCE#n`. */
 export function decodeSource(c: number): string {
   if (c === 0) return '(none)';
-  if (c >= 33 && c <= 35) return `CTL${c - 32}`; // CTL1=33, CTL2=34, CTL3=35 (device-confirmed)
-  if (c >= 70 && c <= 101) return `CC#${c - 6}`; // MIDI CC#64..95
-  return `SOURCE#${c}`;
+  return SOURCE_ENUM_VALUES[c] ?? `SOURCE#${c}`;
 }
 
 /**
@@ -421,14 +419,15 @@ export function readAllAssigns(doc: Rc0Doc, memId: string | number): DecodedAssi
 // `blocks.assign` schema so `apply_preset` validates + round-trips the SAME
 // labels `get_preset` emits (source `CC#81` / `CTL1`, target `TRK2 PLY/STP`,
 // mode `MOMENT`/`TOGGLE`). Ordinal <-> label here is the inverse of the write
-// helpers above; only the author-LEGAL sources are listed (CTL1-3 + CC#64-95),
+// helpers above; only the author-LEGAL sources are listed (CTL1-4, EXP1-2, CC#1-31, CC#64-95),
 // so an out-of-range source fails validation cleanly rather than being guessed.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** SOURCE ordinal -> label, for the author-legal sources only. CTL3=35 is
- * device-confirmed (2026-07-19); CTL4 (~36) stays out: unsampled, never guessed. */
+/** SOURCE ordinal -> label, for the author-legal sources only. See
+ * `sourceOrdinal` for which are sampled and which are placed by counting. */
 export const SOURCE_ENUM_VALUES: Readonly<Record<number, string>> = (() => {
-  const t: Record<number, string> = { 33: 'CTL1', 34: 'CTL2', 35: 'CTL3' };
+  const t: Record<number, string> = { 33: 'CTL1', 34: 'CTL2', 35: 'CTL3', 36: 'CTL4', 37: 'EXP1', 38: 'EXP2' };
+  for (let cc = 1; cc <= 31; cc++) t[cc + 38] = `CC#${cc}`;
   for (let cc = 64; cc <= 95; cc++) t[cc + 6] = `CC#${cc}`;
   return t;
 })();
@@ -465,11 +464,11 @@ const MODE_BY_LABEL = reverseEnum(MODE_ENUM_VALUES);
 /** Resolve a SOURCE label (`CTL1` / `CC#81`) OR a raw ordinal to the wire ordinal. */
 export function sourceOrdinalFromDisplay(display: number | string): number {
   if (typeof display === 'number') {
-    if (SOURCE_ENUM_VALUES[display] === undefined) throw new Error(`RC-505mk2 SOURCE ordinal ${display} is not an author-legal source (CTL1-CTL3 or MIDI CC#64-95).`);
+    if (SOURCE_ENUM_VALUES[display] === undefined) throw new Error(`RC-505mk2 SOURCE ordinal ${display} is not an author-legal source (CTL1-4, EXP1-2, or MIDI CC#1-31 / CC#64-95).`);
     return display;
   }
   const o = SOURCE_BY_LABEL.get(display.trim().toLowerCase());
-  if (o === undefined) throw new Error(`RC-505mk2 SOURCE '${display}' is not author-legal. Use CTL1/CTL2/CTL3 or a MIDI CC in CC#64..CC#95 (CTL4 and CC#01-31 use unsampled ordinals and are refused).`);
+  if (o === undefined) throw new Error(`RC-505mk2 SOURCE '${display}' is not author-legal. Use CTL1-CTL4, EXP1, EXP2, or a MIDI CC in CC#1..CC#31 or CC#64..CC#95.`);
   return o;
 }
 

@@ -51,6 +51,7 @@ import {
   readAllAssigns,
   memoryIdIn,
   sourceOrdinalFromDisplay,
+  SOURCE_ENUM_VALUES,
   type AssignSpec,
 } from '@mcp-midi-control/boss-rc/codec/mk2.js';
 import {
@@ -150,7 +151,7 @@ eq('TRK3 PLY/STP = 23', trackTargetOrdinal(3, 'PLY/STP'), 23);
 eq('TRK3 STOP = 24', trackTargetOrdinal(3, 'STOP'), 24);
 eq('TRK5 LEVEL = 54', trackTargetOrdinal(5, 'LEVEL'), 54);
 
-// 3. SOURCE ordinal: CTL fixed, CC#64-95 = cc+6, CC#01-31 refused.
+// 3. SOURCE ordinal: CTL fixed, CC#64-95 = cc+6, and the 34 entries between them.
 eq('CTL1 source = 33', sourceOrdinal({ kind: 'ctl', n: 1 }), 33);
 eq('CTL2 source = 34', sourceOrdinal({ kind: 'ctl', n: 2 }), 34);
 eq('CTL3 source = 35', sourceOrdinal({ kind: 'ctl', n: 3 }), 35);
@@ -159,12 +160,27 @@ eq('CC#80 source = 86', sourceOrdinal({ kind: 'cc', cc: 80 }), 86);
 eq('CC#81 source = 87', sourceOrdinal({ kind: 'cc', cc: 81 }), 87);
 eq('CC#82 source = 88', sourceOrdinal({ kind: 'cc', cc: 82 }), 88);
 eq('CC#95 source = 101', sourceOrdinal({ kind: 'cc', cc: 95 }), 101);
-throws('CC#20 source refused (unsampled range)', () => sourceOrdinal({ kind: 'cc', cc: 20 }));
-// Author-path source labels: CTL3 is author-legal (ordinal 35 device-confirmed
-// 2026-07-19); CTL4 stays refused (~36 is unsampled and must never be guessed).
+eq('CTL4 source = 36', sourceOrdinal({ kind: 'ctl', n: 4 }), 36);
+eq('EXP1 source = 37', sourceOrdinal({ kind: 'exp', n: 1 }), 37);
+eq('EXP2 source = 38', sourceOrdinal({ kind: 'exp', n: 2 }), 38);
+eq('CC#1 source = 39', sourceOrdinal({ kind: 'cc', cc: 1 }), 39);
+eq('CC#31 source = 69, one below CC#64', sourceOrdinal({ kind: 'cc', cc: 31 }), 69);
+throws('CC#32 source refused (the unit has no such source)', () => sourceOrdinal({ kind: 'cc', cc: 32 }));
+throws('CC#96 source refused (the unit has no such source)', () => sourceOrdinal({ kind: 'cc', cc: 96 }));
+// The guide's list, counted from 0, must land on every confirmed ordinal.
+const SOURCE_LIST = [
+  ...['REC/DB', 'PLY/STP'].flatMap((f) => [1, 2, 3, 4, 5].map((t) => `TRK${t} ${f}`)), 'SYNC ST/STP',
+  ...['FX (PLY)', 'TR (PLY)', 'FX (UND)', 'TR (UND)'].flatMap((f) => [1, 2, 3, 4, 5].map((t) => `TRK${t} ${f}`)),
+  'IN FX KNOB', 'TR FX KNOB', 'CTL1', 'CTL2', 'CTL3', 'CTL4', 'EXP1', 'EXP2',
+  ...Array.from({ length: 31 }, (_, i) => `CC#${i + 1}`), ...Array.from({ length: 32 }, (_, i) => `CC#${i + 64}`),
+];
+eq('SOURCE table matches the guide list position for every author-legal source',
+  Object.entries(SOURCE_ENUM_VALUES).filter(([o, label]) => SOURCE_LIST[Number(o)] !== label).length, 0);
+// Author-path source labels.
 eq('sourceOrdinalFromDisplay("CTL3") = 35 (author-legal)', sourceOrdinalFromDisplay('CTL3'), 35);
-throws('sourceOrdinalFromDisplay("CTL4") refused (unsampled ordinal)', () => sourceOrdinalFromDisplay('CTL4'));
-throws('sourceOrdinalFromDisplay(36) refused (unsampled ordinal)', () => sourceOrdinalFromDisplay(36));
+eq('sourceOrdinalFromDisplay("CTL4") = 36', sourceOrdinalFromDisplay('CTL4'), 36);
+eq('sourceOrdinalFromDisplay("exp2") = 38', sourceOrdinalFromDisplay('exp2'), 38);
+throws('sourceOrdinalFromDisplay(32) refused (TR FX KNOB is not author-legal)', () => sourceOrdinalFromDisplay(32));
 
 // 4. authorAssign: the hardware-confirmed Memory 1 scene ping-pong.
 //    CC#81 -> TRK2 PLY/STP + TRK3 STOP;  CC#82 -> TRK3 PLY/STP + TRK2 STOP.
@@ -447,20 +463,23 @@ await (async (): Promise<void> => {
   });
   check('apply_preset refuses the unsampled MIDI CC#01-31 target range', cc20Refused.ok === false);
 
-  // CTL4 stays refused end-to-end: the preflight validation rejects it before
-  // any file write (its ordinal is unsampled; a guess must never ship).
-  const ctl4Spec: PresetSpec = {
-    slots: [{ slot: 1, block_type: 'assign', params: { source: 'CTL4', target: 'TRK1 REC/PLY' } }],
-  };
-  const ctl4Refused = await executeApplyPreset({ port: 'rc-505mk2', spec: ctl4Spec, target_location: 5, save_authorized: true });
-  check('apply_preset refuses CTL4 (ok=false, validation_errors)', ctl4Refused.ok === false && (ctl4Refused.validation_errors?.length ?? 0) > 0);
+  // The sources placed by counting go through the file and read back by name.
+  const countedSources = ['CTL4', 'EXP1', 'EXP2', 'CC#1', 'CC#31'];
+  const counted = await executeApplyPreset({
+    port: 'rc-505mk2', target_location: 5, save_authorized: true,
+    spec: { slots: countedSources.map((source, i) => ({ slot: i + 1, block_type: 'assign', params: { source, target: 'TRK1 REC/PLY' } })) },
+  });
+  check('apply_preset accepts CTL4, EXP1-2 and CC#1-31 sources', counted.ok === true && counted.saved === true);
+  const countedMem = readActiveMemory(root2, 5);
+  eq('those sources read back by name',
+    readAllAssigns(countedMem.doc, memoryIdIn(countedMem.doc)!).filter((a) => a.sw).map((a) => a.source).join(','), countedSources.join(','));
 
-  // Preflight rejects an author-illegal source (CC#20 is outside the CC#64-95 base) — no write fires.
+  // Preflight rejects an author-illegal source (the unit has no CC#40 source), so no write fires.
   const badSrc = await executeApplyPreset({
     port: 'rc-505mk2', target_location: 5, save_authorized: true,
-    spec: { slots: [{ slot: 1, block_type: 'assign', params: { source: 'CC#20', target: 'TRK2 PLY/STP' } }] },
+    spec: { slots: [{ slot: 1, block_type: 'assign', params: { source: 'CC#40', target: 'TRK2 PLY/STP' } }] },
   });
-  check('apply_preset rejects illegal source CC#20 (ok=false, validation_errors)', badSrc.ok === false && (badSrc.validation_errors?.length ?? 0) > 0);
+  check('apply_preset rejects illegal source CC#40 (ok=false, validation_errors)', badSrc.ok === false && (badSrc.validation_errors?.length ?? 0) > 0);
 
   // validatePreset rejects a missing target_location (authoring needs a memory).
   const noTarget = await executeApplyPreset({
