@@ -28,12 +28,16 @@ import {
   buildDumpStart,
   buildGlobalRead,
   buildGlobalWrite,
+  buildLiveRead,
   buildNameRequest,
   buildPresetConfirm,
   buildPresetDataFrame,
   buildPresetMetadata,
+  buildSessionClose,
+  buildSessionOpen,
   ccEvidenceNote,
   decodeGlobalReply,
+  decodeLiveReply,
   decodePresetName,
   decodePresetType,
   downstreamMidiConsumersIn,
@@ -45,6 +49,7 @@ import {
   findGlobal,
   globalReplyMatcher,
   isArturia,
+  liveReplyMatcher,
   nameReplyMatcher,
   presetWriteAckMatcher,
   toBankIndex,
@@ -333,7 +338,7 @@ function check(label: string, ok: boolean, detail = '') {
   const IDS: ReadonlyArray<readonly [string, number]> = [
     ['midi_input_channel', 0x20], ['midi_output_channel', 0x21], ['knob_send_ccs', 0x24],
     ['output_dest', 0x25], ['arp_seq_midi_out', 0x2b], ['knob_catch', 0x2d],
-    ['sync_source', 0x2e], ['midi_thru', 0x3b],
+    ['sync_source', 0x2e], ['midi_thru', 0x3b], ['midi_merge', 0x3c],
   ];
   for (const [name, id] of IDS) {
     check(`global ${name} is id 0x${id.toString(16)}`, g(name)?.id === id, `got ${String(g(name)?.id)}`);
@@ -1422,6 +1427,139 @@ function check(label: string, ok: boolean, detail = '') {
     && lib.slots[2]?.slot === 4 && lib.slots[2]?.name === 'Fourth'
     && lib.unparsed.length === 1,
     JSON.stringify({ slots: lib.slots.map((s) => [s.slot, s.name]), unparsed: lib.unparsed }));
+}
+
+// ── Live preset values: the 0x41 read ─────────────────────────────────────
+//
+// Frames follow the shape kmorrill/freakout documents. The value pair is its
+// author's reading of a real unit: CC 23 = 49 answered 12642.
+{
+  const reply = (address: number, value: number): number[] => {
+    const hi = value >> 8;
+    const lo = value & 0xff;
+    const flags = (hi & 0x80 ? 0x10 : 0) | (lo & 0x80 ? 0x08 : 0);
+    return [0xf0, ...ARTURIA_ID, DEVICE_MICROFREAK, DIR_FROM_DEVICE, 0x55, 0x05, CMD.LIVE_VALUE,
+      flags, address >> 8, address & 0xff, hi & 0x7f, lo & 0x7f, 0xf7];
+  };
+  const CUTOFF = 0x0101;
+
+  check('live read frame is byte-exact', hex(buildLiveRead(0x07, CUTOFF)) === 'F0 00 20 6B 07 01 07 03 41 00 01 01 F7',
+    hex(buildLiveRead(0x07, CUTOFF)));
+  check('session frames are byte-exact',
+    hex(buildSessionOpen(1)) === 'F0 00 20 6B 07 01 01 00 1C F7' && hex(buildSessionClose(2)) === 'F0 00 20 6B 07 01 02 00 1D F7');
+  for (const v of [0, 0x7f, 0x80, 12642, 0x3382, 0x7fff, 0xffff]) {
+    check(`live value ${v} decodes with its high bits restored`, decodeLiveReply(reply(CUTOFF, v)) === v);
+  }
+  check('live matcher rejects another address', !liveReplyMatcher(CUTOFF)(reply(0x0102, 1)));
+  check('live matcher rejects our own request', !liveReplyMatcher(CUTOFF)(buildLiveRead(0, CUTOFF)));
+  const hostWrite = reply(CUTOFF, 1);
+  hostWrite[5] = DIR_TO_DEVICE;
+  check('live matcher rejects a host-side 0x40 write', !liveReplyMatcher(CUTOFF)(hostWrite));
+  for (const bad of [0x0010, 0x1800, -1]) {
+    let threw = false;
+    try { buildLiveRead(0, bad); } catch { threw = true; }
+    check(`live address ${bad} outside the 24 x 16 table is refused`, threw);
+  }
+
+  const addresses = MICROFREAK.live_read!.addresses;
+  check('every live address belongs to a CC param',
+    Object.keys(addresses).every((k) => { const [b, p] = k.split('.'); return findCc(MICROFREAK, b!, p!) !== undefined; }));
+  check('no two params share a live address', new Set(Object.values(addresses)).size === Object.keys(addresses).length);
+  check('only filter.amount and keyboard.hold have no live read',
+    MICROFREAK_CCS.map((c) => `${c.block}.${c.param}`).filter((k) => addresses[k] === undefined).sort().join() === 'filter.amount,keyboard.hold');
+
+  function liveConn(table: Readonly<Record<number, number>>) {
+    const sent: number[][] = [];
+    let waiting: { match: (b: readonly number[]) => boolean; resolve: (b: number[]) => void; reject: (e: Error) => void } | undefined;
+    const conn = {
+      lastSendError: undefined,
+      receiveSysExMatching: (match: (b: readonly number[]) => boolean) =>
+        new Promise<number[]>((resolve, reject) => { waiting = { match, resolve, reject }; }),
+      send: (frame: number[]) => {
+        sent.push(frame);
+        const w = waiting;
+        if (w === undefined || (frame[8] !== CMD.LIVE_READ && frame[8] !== CMD.GLOBAL_READ)) return;
+        waiting = undefined;
+        const answer = frame[8] === CMD.GLOBAL_READ
+          ? [0xf0, ...ARTURIA_ID, DEVICE_MICROFREAK, DIR_FROM_DEVICE, 0x02, 0x02, CMD.GLOBAL_WRITE, frame[9]!, 2, 0xf7]
+          : table[(frame[10]! << 8) | frame[11]!] === undefined
+            ? undefined
+            : reply((frame[10]! << 8) | frame[11]!, table[(frame[10]! << 8) | frame[11]!]!);
+        if (answer !== undefined && w.match(answer)) w.resolve(answer);
+        else w.reject(new Error('timeout'));
+      },
+    };
+    return { ctx: { conn, descriptor: MICROFREAK_DESCRIPTOR } as never, sent, ops: () => sent.map((f) => f[8]) };
+  }
+  const refusal = async (run: () => Promise<unknown>): Promise<string> => run().then(() => '', (e: Error) => e.message);
+  const SESSION = [CMD.SESSION_OPEN, CMD.LIVE_READ, CMD.SESSION_CLOSE].join();
+  const read = MICROFREAK_DESCRIPTOR.reader;
+
+  {
+    const c = liveConn({ [CUTOFF]: 12642 });
+    const r = await read.getParam!(c.ctx, 'filter', 'cutoff');
+    check('live cutoff reads on the 0..100 scale set_param writes', r.display_value === 38.6 && r.wire_value === 12642, JSON.stringify(r));
+    check('one live read opens and closes a session', c.ops().join() === SESSION, c.ops().join());
+    check('a live read never sends the 0x40 write', !c.ops().includes(CMD.LIVE_VALUE));
+  }
+  {
+    // Vocoder is position 14 of 22, and the author read 20852 for it.
+    const r = await read.getParam!(liveConn({ 0: 20852 }).ctx, 'oscillator', 'type');
+    check('live oscillator type reads as its engine name', r.display_value === 'Vocoder', JSON.stringify(r));
+  }
+  {
+    // An older payload scales the type by its own last engine index, 17 in some:
+    // index 9 of 17 must not come back as whichever firmware 5 engine is nearest.
+    const msg = await refusal(() => read.getParam!(liveConn({ 0: Math.round((9 * 0x7fff) / 17) }).ctx, 'oscillator', 'type'));
+    check('an oscillator type off the firmware 5 grid is refused, not guessed', /matches no entry/.test(msg), msg);
+    const zero = await refusal(() => read.getParam!(liveConn({ 0: 0 }).ctx, 'oscillator', 'type'));
+    check('oscillator type 0 has no engine and is refused', /matches no entry/.test(zero), zero);
+    // Three more rows of the author's CC 9 sweep, including the rounding edge.
+    for (const [raw, name] of [[1489, 'BasicWaves'], [16384, 'Speech'], [32767, 'Hit Grains']] as const) {
+      const r = await read.getParam!(liveConn({ 0: raw }).ctx, 'oscillator', 'type');
+      check(`oscillator type ${raw} reads ${name}`, r.display_value === name, JSON.stringify(r));
+    }
+  }
+  {
+    const c = liveConn({});
+    const msg = await refusal(() => read.getParam!(c.ctx, 'filter', 'cutoff'));
+    check('a silent device is an error, not a value', /No reply reading filter\.cutoff/.test(msg), msg);
+    check('the session is closed after a silent read', c.ops().join() === SESSION, c.ops().join());
+  }
+  {
+    const msg = await refusal(() => read.getParam!(liveConn({ [CUTOFF]: 0xfffe }).ctx, 'filter', 'cutoff'));
+    check('a word outside the known range is refused', /no value is reported/.test(msg), msg);
+  }
+  {
+    const c = liveConn({ [CUTOFF]: 0x7fff, 0x0102: 0 });
+    const b = await read.getParams!(c.ctx, [
+      { block: 'filter', name: 'cutoff' }, { block: 'filter', name: 'amount' },
+      { block: 'system', name: 'midi_merge' }, { block: 'filter', name: 'resonance' },
+    ]);
+    check('a mixed batch keeps query order', b.reads.map((r) => `${r.name}=${r.display_value}`).join() === 'cutoff=100,midi_merge=MIDI+KBD,resonance=0', JSON.stringify(b.reads));
+    check('a param with no live address fails by itself', b.failed_indices.join() === '1' && /cannot report 'filter\.amount'/.test(b.errors?.[1] ?? ''), JSON.stringify(b));
+    check('a batch uses one session', c.ops().filter((o) => o === CMD.SESSION_OPEN).length === 1);
+  }
+  {
+    const c = liveConn({ [CUTOFF]: 100 });
+    const b = await read.getParams!(c.ctx, [
+      { block: 'filter', name: 'cutoff' }, { block: 'filter', name: 'resonance' }, { block: 'keyboard', name: 'glide' },
+    ]);
+    check('a batch stops asking after a silent read', c.ops().filter((o) => o === CMD.LIVE_READ).length === 2 && b.failed_indices.join() === '1,2', JSON.stringify(b));
+    check('a read the batch never made says so', /No reply/.test(b.errors?.[1] ?? '') && /was not asked for/.test(b.errors?.[2] ?? ''), JSON.stringify(b.errors));
+  }
+  {
+    const c = liveConn({});
+    const msg = await refusal(() => MINIFREAK_DESCRIPTOR.reader.getParam!(c.ctx, 'filter', 'cutoff'));
+    check('MiniFreak still refuses and sends nothing', /cannot report/.test(msg) && c.sent.length === 0, msg);
+  }
+  const merge = MICROFREAK_DESCRIPTOR.blocks.system!.params.midi_merge!;
+  check('midi_merge writes by label from wire 1', merge.encode('USB+KBD') === 1 && merge.encode('midi+usb+kbd') === 3 && merge.enum_values?.[0] === undefined);
+  for (const bad of [0, 4]) {
+    let threw = false;
+    try { merge.encode(bad); } catch { threw = true; }
+    check(`midi_merge refuses the meaningless wire value ${bad}`, threw && merge.encode(2) === 2);
+  }
 }
 
 console.log(failures === 0

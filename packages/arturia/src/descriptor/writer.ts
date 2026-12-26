@@ -8,8 +8,9 @@
  *     hardware-confirmed by this project; CC 83 byte-exactly, via
  *     set-CC -> save -> dump -> diff, which moved exactly 3 bytes under the
  *     preset payload's own inline `Reso` label. Fire-and-forget: the device
- *     sends no acknowledgement and exposes no readback, so `acked` is honestly
- *     false with a reason rather than a fabricated success.
+ *     sends no acknowledgement, so `acked` is honestly false with a reason
+ *     rather than a fabricated success. Where the config has a live read, the
+ *     reason points at get_param.
  *   - **Globals over SysEx `0x42`.** Hardware-confirmed: written on a MicroFreak
  *     to a value that DIFFERED from the one held, and the change verified by
  *     read-back in both directions. Writing an equal value would have passed
@@ -238,9 +239,10 @@ function writeCc(ctx: DispatchCtx, config: FreakConfig, block: string, name: str
     acked: false,
     unconfirmed: true,
     info:
-      `CC ${cc.cc} sent. This device neither acknowledges CC nor reports preset parameter `
-      + 'values back (its display does not even show incoming CC, contrary to the manual), so '
-      + 'this cannot be confirmed from here. Confirm by ear, or save the preset and dump it.'
+      `CC ${cc.cc} sent. This device does not acknowledge CC or show it on its display. `
+      + (config.live_read?.addresses[`${cc.block}.${cc.param}`] !== undefined
+        ? 'Read it back with get_param, or confirm by ear.'
+        : 'This one cannot be read back either: confirm by ear, or save the preset and dump it.')
       + (evidenceNote === undefined ? '' : ` ${evidenceNote}`),
   };
 }

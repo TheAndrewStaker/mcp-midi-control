@@ -321,7 +321,8 @@ projects built on it now lead in specific areas.
 **Other supported devices.**
 - Arturia: `kmorrill/freakout` (MIT). The MiniFreak moves presets over a
   vendor USB bulk protocol rather than Arturia SysEx; also MicroFreak globals
-  (including the MIDI merge setting) and wavetable transfer.
+  (including the MIDI merge setting), the live parameter table this server reads
+  over SysEx `0x41`, and wavetable transfer.
   `dagargo/elektroid` (GPL-3) is the maintained MicroFreak sample-transfer
   reference.
 - Boss RC: `hysteve/rc505mk2-mcp` (MIT), an MCP server with an Input FX /

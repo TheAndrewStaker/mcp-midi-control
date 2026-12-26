@@ -59,8 +59,11 @@ export interface FreakGlobal {
   /** SysEx param id. */
   id: number;
   label: string;
-  /** Display <-> wire labels for enum-ish values. Absent = plain integer. */
-  values?: readonly string[];
+  /**
+   * Display <-> wire labels for enum-ish values, by wire value. `undefined`
+   * marks a wire value that means nothing. Absent = plain integer.
+   */
+  values?: readonly (string | undefined)[];
   /** MIDI channel params store 0-BASED: displayed channel = stored + 1. */
   channel?: boolean;
   /** Writing a non-USB value here would sever the server's own transport. */
@@ -110,6 +113,16 @@ export interface FreakConfig {
   ccs: readonly FreakCc[];
   /** Present only when the SysEx device code is confirmed for this model. */
   sysex?: FreakSysexSupport;
+  /**
+   * Where each CC-driven parameter sits in the live parameter table, keyed
+   * `block.param`. A parameter left out can't be read back; absent altogether,
+   * the device has no known live read.
+   */
+  live_read?: {
+    addresses: Readonly<Record<string, number>>;
+    /** Parameters whose live word is a position in a list, not a level. */
+    lists?: Readonly<Record<string, readonly (string | undefined)[]>>;
+  };
   /** Highest preset reachable by plain Program Change (no Bank Select decoded). */
   pc_max_preset: number;
   /**
