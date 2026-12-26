@@ -11,7 +11,7 @@ Builds and parses SysEx wire bytes. No MIDI transport dependency, no MCP
 server logic. Consumers bring their own MIDI library (`node-midi`, `webmidi`,
 etc.) and use this package for the encoding layer.
 
-Published independently to npm as `fractal-midi`. The MCP server packages
+Published to npm as `fractal-midi`, at the same version as each product release. The MCP server packages
 in this monorepo import from `fractal-midi/*`; the codec never imports from
 the server.
 
@@ -99,9 +99,12 @@ Run `npm run preflight` before committing changes to this package.
 
 ## Publishing
 
-Bump the version in `package.json`, then publish from this directory
-(`cd packages/fractal-midi && npm publish`). The npm package is independent
-of the MCP server packages, which are private and not published.
+Do not publish by hand. The version is bumped with the product
+(`npm run release:bump -- x.y.z` at the repo root), and merging the release
+PR publishes it: `.github/workflows/release-on-merge.yml` runs `npm publish`
+with npm trusted publishing. The hand fallback, for when that fails, is in
+`docs/RELEASE-RUNBOOK.md`. The MCP server packages are private and not
+published.
 
 ## Key conventions
 

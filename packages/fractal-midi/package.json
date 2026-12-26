@@ -56,11 +56,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TheAndrewStaker/fractal-midi.git"
+    "url": "git+https://github.com/TheAndrewStaker/mcp-midi-control.git",
+    "directory": "packages/fractal-midi"
   },
-  "homepage": "https://github.com/TheAndrewStaker/fractal-midi#readme",
+  "homepage": "https://github.com/TheAndrewStaker/mcp-midi-control/tree/main/packages/fractal-midi#readme",
   "bugs": {
-    "url": "https://github.com/TheAndrewStaker/fractal-midi/issues"
+    "url": "https://github.com/TheAndrewStaker/mcp-midi-control/issues"
   },
   "keywords": [
     "fractal",

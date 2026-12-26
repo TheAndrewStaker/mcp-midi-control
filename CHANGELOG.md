@@ -5,8 +5,8 @@ All notable changes to MCP MIDI Control are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Each released version has one entry here and one corresponding commit. Fixes
-ship as patch releases.
+Each released version has one entry here, one `v<x.y.z>` tag and one GitHub
+release. Fixes ship as patch releases.
 
 ## [0.10.2] - 2026-12-09
 

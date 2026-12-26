@@ -1,88 +1,118 @@
 name: release-on-merge
 
 # Cuts a release when a release commit lands on main, so the maintainer's
-# whole part is "Squash and merge" on the release PR.
+# whole part is "Squash and merge" on the release PR (docs/RELEASE-RUNBOOK.md).
 #
-# A release commit is one whose subject starts with "<x.y.z>:" where x.y.z is
-# the version in package.json, and whose tag v<x.y.z> does not exist yet.
-# Every other push to main does nothing here.
+# A release commit is one that moves package.json to a version with no tag
+# yet (its title should read "<x.y.z>: ..."; a mismatch only warns). Every
+# other push to main does nothing here.
 #
-# Steps, in order:
-#   1. tag       create the annotated tag v<x.y.z> on that commit and push it
-#   2. release   run release.yml (preflight, Windows ZIP, GitHub release)
-#   3. npm       publish packages/fractal-midi at the same version, when the
-#                NPM_TOKEN repository secret is set; otherwise print the one
-#                command to run by hand. Skips if that version is already on npm.
+# Order, each step only if the one before passed:
+#   1. check     is this a release, and what state is it in (see below)
+#   2. release   release.yml on this commit: preflight, Windows ZIP + its
+#                hermetic check, THEN the annotated tag v<x.y.z>, then the
+#                GitHub release. A failure before the tag leaves no tag.
+#   3. npm       publish packages/fractal-midi at the same version through npm
+#                trusted publishing (OIDC, no token). Skips if already on npm.
+#   4. stable    fast-forward the `stable` branch to the newest release tag
+#                (runs on every push to main, so it also catches up by itself).
 #
-# A pushed tag by hand still works: release.yml keeps its own tag trigger.
+# Re-runs are safe: a tag that already exists on THIS commit with no GitHub
+# release (or no npm package) carries on from there. To retry by hand, use
+# "Run workflow" on the Actions tab (it releases the version in package.json
+# at the tip of main). A tag pushed by hand still runs release.yml on its own.
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-on-merge
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  tag:
+  check:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.check.outputs.tag }}
+      sha: ${{ steps.check.outputs.sha }}
+      release: ${{ steps.check.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Is this a release commit?
+      - name: Is this a release commit, and what is left to do?
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./package.json').version")
           subject=$(git log -1 --format=%s)
+          sha=$(git rev-parse HEAD)
           tag="v$version"
-          if [[ "$subject" != "$version:"* ]]; then
-            echo "Not a release commit (subject does not start with '$version:'). Nothing to do."
-            exit 0
+          # A release is detected by its VERSION, not by the commit title: the
+          # version in package.json has no tag yet (or its tag sits on this very
+          # commit, a re-run). A commit that did not bump the version finds its
+          # tag on an older commit and does nothing, whatever its title says.
+          if tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
+            if [[ "$tagged" != "$sha" ]]; then
+              echo "$tag is already released (on $tagged). Not a release commit; nothing to do."
+              exit 0
+            fi
           fi
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            echo "$tag already exists. Nothing to do."
-            exit 0
+          if [[ "$subject" != "$version:"* ]]; then
+            echo "::warning::Releasing $version, but the commit title does not start with '$version:' ('$subject'). Set the repo's squash default to the PR title."
           fi
           fm=$(node -p "require('./packages/fractal-midi/package.json').version")
           if [[ "$fm" != "$version" ]]; then
             echo "::error::packages/fractal-midi is at $fm, not $version. Run npm run release:bump."
             exit 1
           fi
-          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no entry for $version."
+          if ! grep -qF "## [$version]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' entry."
             exit 1
           fi
+          release=true
+          if gh release view "$tag" >/dev/null 2>&1; then
+            release=false
+            echo "GitHub release $tag already exists; only npm is checked."
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - name: Create and push the tag
-        if: steps.check.outputs.tag != ''
-        run: |
-          tag="${{ steps.check.outputs.tag }}"
-          git config user.name "$(git log -1 --format=%an)"
-          git config user.email "$(git log -1 --format=%ae)"
-          git tag -a "$tag" -m "${tag#v}"
-          git push origin "$tag"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
 
   release:
-    needs: tag
-    if: needs.tag.outputs.tag != ''
+    needs: check
+    if: needs.check.outputs.tag != '' && needs.check.outputs.release == 'true'
+    permissions:
+      contents: write
     uses: ./.github/workflows/release.yml
     with:
-      tag: ${{ needs.tag.outputs.tag }}
+      tag: ${{ needs.check.outputs.tag }}
+      ref: ${{ needs.check.outputs.sha }}
+      create_tag: true
     secrets: inherit
 
   npm:
-    needs: [tag, release]
-    if: needs.tag.outputs.tag != ''
+    needs: [check, release]
+    # Runs after a successful release, or alone when the release already
+    # exists (a re-run for npm only). Never after a failed release.
+    if: >-
+      always() && needs.check.result == 'success' && needs.check.outputs.tag != '' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # npm trusted publishing (OIDC)
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.tag.outputs.tag }}
+          ref: ${{ needs.check.outputs.sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -90,24 +120,62 @@ jobs:
           cache: 'npm'
           registry-url: 'https://registry.npmjs.org'
 
+      - name: npm must be new enough for trusted publishing (>= 11.5.1)
+        run: |
+          v=$(npm --version)
+          if [[ "$(printf '%s\n' 11.5.1 "$v" | sort -V | head -1)" != "11.5.1" ]]; then
+            echo "npm $v is too old for trusted publishing; upgrading."
+            npm install -g npm@11
+          fi
+          npm --version
+
       - name: Install and build fractal-midi
         run: |
           npm ci
           npm run build -w fractal-midi
 
       - name: Publish fractal-midi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           version=$(node -p "require('./packages/fractal-midi/package.json').version")
           if npm view "fractal-midi@$version" version >/dev/null 2>&1; then
             echo "fractal-midi@$version is already on npm. Nothing to do."
             exit 0
           fi
-          if [[ -z "$NODE_AUTH_TOKEN" ]]; then
-            echo "::warning::NPM_TOKEN is not set, so fractal-midi@$version was NOT published. Publish by hand: cd packages/fractal-midi && npm publish"
-            exit 0
-          fi
           cd packages/fractal-midi
           npm publish
-          npm view "fractal-midi@$version" version
+          echo "Published fractal-midi@$version (with provenance)."
+
+  stable:
+    # Keep the `stable` branch on the newest release. Mac installs clone it
+    # (docs/INSTALL-MAC.md), so they never pick up unreleased work from main.
+    # Runs on every push to main (so it also creates `stable` the first time)
+    # and after a release; never after a failed one. Fast-forward only.
+    needs: [check, release]
+    if: >-
+      always() && needs.check.result == 'success' &&
+      needs.release.result != 'failure' && needs.release.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Move stable to the newest release tag
+        run: |
+          git fetch --force --tags origin
+          latest=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD)
+          target=$(git rev-parse "$latest^{commit}")
+          current=$(git ls-remote origin refs/heads/stable | cut -f1)
+          if [[ "$current" == "$target" ]]; then
+            echo "stable is already at $latest."
+            exit 0
+          fi
+          if [[ -n "$current" ]] && ! git merge-base --is-ancestor "$current" "$target"; then
+            echo "::error::stable ($current) is not behind $latest ($target); not moving it. Fix by hand."
+            exit 1
+          fi
+          git push origin "$target:refs/heads/stable"
+          echo "stable -> $latest ($target)"

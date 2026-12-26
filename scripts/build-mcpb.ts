@@ -24,7 +24,7 @@
  * and serialport's @serialport/bindings-cpp fetches per-platform, so the
  * produced `.mcpb` is correct for the host platform and is named accordingly
  * (…-darwin-arm64.mcpb). Build the blind-user target (darwin-arm64) on a
- * macos-14 runner. A universal multi-platform `.mcpb` would require bundling
+ * macos-15 runner. A universal multi-platform `.mcpb` would require bundling
  * every platform's prebuilds; that is a documented follow-up.
  *
  * Usage: `npm run build:mcpb`
@@ -232,7 +232,7 @@ async function main(): Promise<void> {
   console.log('Validate (optional): npx @anthropic-ai/mcpb validate ' + path.join(STAGING, 'manifest.json'));
   console.log('Install: open the .mcpb in Claude Desktop (Settings -> Extensions), or drag it in.');
   console.log('NOTE: this artifact carries the prebuilds for THIS platform (' + platTag + '). ' +
-    'Build the blind-user target on a macos-14 (darwin-arm64) runner.');
+    'Build the blind-user target on a macos-15 (darwin-arm64) runner.');
 }
 
 main().catch((err) => {
