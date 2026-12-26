@@ -229,12 +229,25 @@ const blocks = buildBlocks();
   for (const cp of CIRCUIT_PARAMS) {
     const key = cp.addr.kind === 'cc'
       ? `ch${cp.channel}/cc${cp.addr.cc}`
-      : `ch${cp.channel}/nrpn${cp.addr.msb}:${cp.addr.lsb}`;
+      : `ch${cp.channel}/nrpn${cp.addr.msb}:${cp.addr.lsb}`
+        // The LFO switches share NRPN 0:122 and own disjoint values on it.
+        + (cp.addr.msb === 0 && cp.addr.lsb === 122 ? `=${Object.keys(cp.enum!).join('/')}` : '');
     const prior = seen.get(key);
     if (prior) { dup = `${key}: ${prior} vs ${cp.block}.${cp.name}`; break; }
     seen.set(key, `${cp.block}.${cp.name}`);
   }
   check('no (channel, addr) collision across the whole registry', dup === '', dup);
+}
+
+// 16b. LFO switches: NRPN 0:122, value pairs from Novation's guide.
+{
+  const lfo = buildBlocks();
+  const wire = (block: string, name: string, v: string | number) => paramWire(findParam(block, name)!, lfo[block].params[name].encode(v));
+  check('lfo1.one_shot On → NRPN 0:122 value 13', eq(wire('lfo1', 'one_shot', 'On'), [0xb0, 99, 0, 0xb0, 98, 122, 0xb0, 6, 13]), hex(wire('lfo1', 'one_shot', 'On')));
+  check('lfo1.delay_trigger Off → value 18', wire('lfo1', 'delay_trigger', 'off').at(-1) === 18);
+  check('lfo2.key_sync 1 → value 25', wire('lfo2', 'key_sync', 1).at(-1) === 25);
+  check('lfo2.delay_trigger On → value 29', wire('lfo2', 'delay_trigger', 'On').at(-1) === 29);
+  check('lfo2.one_shot refuses 2', (() => { try { wire('lfo2', 'one_shot', 2); return false; } catch { return true; } })());
 }
 
 // 17. Replace Patch (Flash write) framing: 5-byte prefix `01 00 <slotHi> <slotLo> 00`,

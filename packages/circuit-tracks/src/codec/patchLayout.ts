@@ -20,7 +20,7 @@
  * owns ranges.
  *
  * DEFERRED (NOT in this map, get_param refuses honestly): the LFO packed-flag
- * bytes (91, 99 — the un-registered LFO toggle bus), the mod-matrix record array
+ * bytes (91, 99: the LFO switches), the mod-matrix record array
  * (124–203, 20 slots × 4 bytes — note the blob holds 20 slots vs 12 live NRPN
  * slots) and the macro record array (204–339, 8 knobs × 17 bytes). Those need a
  * single-param-edit capture pass to bind the record fields before shipping.
