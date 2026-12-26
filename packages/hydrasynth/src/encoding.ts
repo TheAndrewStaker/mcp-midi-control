@@ -707,8 +707,14 @@ export function fxSubParamLabel(entry: HydrasynthNrpn): string | undefined {
  *   - Multi-slot (entry.dataMsb defined): data-MSB = slot index,
  *     data-LSB = the 7-bit slot-relative value.
  *   - Plain 14-bit: data-MSB = (value >> 7) & 0x7F, data-LSB = value & 0x7F.
+ *     `entry.nrpnScale` multiplies the value first, for params whose patch
+ *     image holds a bare index but whose NRPN runs in steps of 8.
  */
-export function nrpnMessagesFor(entry: HydrasynthNrpn, channel: number, value: number): number[][] {
+export function nrpnMessagesFor(entry: HydrasynthNrpn, channel: number, rawValue: number): number[][] {
+  const value = rawValue * (entry.nrpnScale ?? 1);
+  if (entry.dataMsb !== undefined && value > 127) {
+    throw new Error(`Parameter "${entry.name}" takes a value of at most 127; got ${value}.`);
+  }
   const status = 0xb0 | ((channel - 1) & 0x0f);
   const dataMsb = entry.dataMsb !== undefined
     ? entry.dataMsb & 0x7f

@@ -124,7 +124,7 @@ for (const [name, f] of Object.entries(NRPN_DISPLAY)) {
     const displayMs = lookup[i]!;
     const resolved = resolveNrpnValue(entry, displayMs);
     const got = decodeNrpnDisplay(name, resolved.wire);
-    const want = decodeNrpnDisplay(name, i * 64);
+    const want = decodeNrpnDisplay(name, i * (f.wirePerIndex ?? 64));
     if (got !== want) {
       mismatches++;
       if (!firstBad) firstBad = `ms ${displayMs} → wire ${resolved.wire} → "${got}" (canonical "${want}")`;

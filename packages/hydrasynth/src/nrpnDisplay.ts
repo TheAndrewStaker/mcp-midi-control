@@ -52,6 +52,8 @@ export interface NrpnDisplayFormula {
    * display ms) reads the same source of truth as encode/decode.
    */
   readonly msLookup?: readonly number[];
+  /** For time tables only: wire distance between two table indices (64, or 1 for slot-coded params). */
+  readonly wirePerIndex?: number;
 }
 
 /**
@@ -118,7 +120,10 @@ function percent(): NrpnDisplayFormula {
  * (wire/64), then the index walks a piecewise schedule of (count,
  * lower-bound-ms, step-ms) tuples.
  */
-function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; stepMs: number }>): NrpnDisplayFormula {
+function timeTable(
+  segments: ReadonlyArray<{ count: number; baseMs: number; stepMs: number }>,
+  wirePerIndex = 64,
+): NrpnDisplayFormula {
   // Precompute the lookup once.
   const lookup: number[] = [];
   for (const { count, baseMs, stepMs } of segments) {
@@ -129,6 +134,7 @@ function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; step
   return {
     unitLabel: 'ms / Sec',
     msLookup: lookup,
+    wirePerIndex,
     // Display time (ms / "2.5s") → wire. Inverse of `decode`: find the
     // index whose tabled ms is nearest the target, then wire = idx × 64
     // (the device's wire↔index relationship; decode does idx = wire/64).
@@ -142,10 +148,10 @@ function timeTable(segments: ReadonlyArray<{ count: number; baseMs: number; step
         const err = Math.abs(lookup[i]! - targetMs);
         if (err < bestErr) { bestErr = err; bestIdx = i; }
       }
-      return Math.min(bestIdx * 64, 8192);
+      return bestIdx * wirePerIndex;
     },
     decode: (wire) => {
-      const idx = Math.min(Math.max(Math.round(wire / 64), 0), lookup.length - 1);
+      const idx = Math.min(Math.max(Math.round(wire / wirePerIndex), 0), lookup.length - 1);
       const ms = lookup[idx]!;
       if (ms >= 1000) {
         // Device shows seconds with at least one decimal, e.g. "20.0 Sec",
@@ -199,6 +205,10 @@ const ENV_DECAY_RELEASE_TABLE = timeTable([
 /**
  * Env Delay sync-off — 128 entries, 0..32 s.
  * Identical to Attack/Hold except capped at 32 s (not 36 s).
+ *
+ * These params share an NRPN address and carry the index itself (0..127) in
+ * the data LSB, under a slot number in the data MSB. The patch image stores
+ * the same bare index. So one index step is 1 on the wire, not 64.
  */
 const ENV_DELAY_TABLE = timeTable([
   { count: 20, baseMs: 0, stepMs: 1 },
@@ -213,7 +223,7 @@ const ENV_DELAY_TABLE = timeTable([
   { count: 10, baseMs: 5120, stepMs: 512 },
   { count: 12, baseMs: 10000, stepMs: 1000 },   // 10..22 s by 1
   { count: 6,  baseMs: 22000, stepMs: 2000 },   // 22..32 s by 2 (128 total)
-]);
+], 1);
 
 // ── Reverb predelay — non-linear formula ────────────────────────────
 
